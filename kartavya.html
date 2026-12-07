@@ -114,7 +114,7 @@
 const sb = supabase.createClient("https://xpacvqbmpvcwhcimieaq.supabase.co",
 "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhwYWN2cWJtcHZjd2hjaW1pZWFxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NTczNzEsImV4cCI6MjA5OTMzMzM3MX0.88Q1E70WK8kO6osdre4a9yHmTPdAuRYau_ihxD5fl0c"); // public by design; RLS is the guard
 
-let ME=null, IS_SUP=false, USERS=[], TAB='mytasks', CHK_FILTER='', ASSIGN_ROWS=0;
+let ME=null, IS_SUP=false, USERS=[], TASKS={}, TAB='mytasks', CHK_FILTER='', ASSIGN_ROWS=0;
 let OV_TASKS=[], PEND={}, CHARTS=[], MY_CLS=[], MY_FREQ='', BADGE={pending:0,mytasks:0,checklists:0,review:0};
 let OV_FROM='2026-04-01', OV_TO=null;   // Task Overview date range; OV_TO defaults to today
 const PHONES = { // email -> intl number (digits only) for WhatsApp reminders
@@ -368,7 +368,7 @@ const render={
              .gte('due_date',cutoff).lte('due_date',t).order('due_date'))
     ]);
 
-    PEND={};
+    PEND={}; TASKS={}; tasks.forEach(x=>TASKS[x.id]=x);
     const bucket=m => m.status==='missed' ? 'missed'
                     : (m.status==='overdue' || m.due_date<t) ? 'overdue' : 'today';
     const slot=(email,name)=>PEND[email]||(PEND[email]={name,email,items:[],today:0,overdue:0,missed:0});
@@ -675,13 +675,14 @@ function pendSel(email){ const e=PEND[email]; if(!e)return;
     .sort((a,b)=>ORDER[a.bucket]-ORDER[b.bucket] || a.due.localeCompare(b.due) || a.title.localeCompare(b.title))
     .map(x=>`<tr><td>${esc(x.title)}</td>
        <td>${x.kind==='duty'?(FREQ[x.freq]||x.freq):'<span class="idbadge">'+esc(x.task_no||'Task')+'</span>'}</td>
-       <td>${fmt(x.due)}</td><td>${TAG[x.bucket]||''}</td></tr>`).join('');
+       <td>${fmt(x.due)}</td><td>${TAG[x.bucket]||''}</td>
+       <td>${x.kind==='task'&&canEditTask(TASKS[x.id])?`<button class="btn" onclick="taskEdit('${x.id}')">✎ Edit</button>`:''}</td></tr>`).join('');
   $('#emp-detail').innerHTML=`<div class="ph"><h2>${esc(e.name||email)}</h2>
      <span style="color:var(--muted);font-size:12px;margin-right:auto">&nbsp;${e.items.length} outstanding</span>
      <button class="wa push" onclick="waRemind('${esc(email)}','${esc(e.name||'')}',${e.items.length})">🟢</button></div>
-   <table><thead><tr><th>Duty</th><th>Frequency</th><th>Due</th><th>Status</th></tr></thead>
-   <tbody>${rows||'<tr><td colspan="4" style="color:var(--muted)">Nothing outstanding ✓</td></tr>'}</tbody></table>
-   <p style="color:var(--muted);font-size:12px;margin-top:10px">Only the person the duty belongs to can tick it off, from their own My Pending Tasks screen.</p>`;
+   <table><thead><tr><th>Duty</th><th>Frequency</th><th>Due</th><th>Status</th><th></th></tr></thead>
+   <tbody>${rows||'<tr><td colspan="5" style="color:var(--muted)">Nothing outstanding ✓</td></tr>'}</tbody></table>
+   <p style="color:var(--muted);font-size:12px;margin-top:10px">Only the person the duty belongs to can tick it off, from their own My Pending Tasks screen. One-off tasks (with a TSK number) can be edited, reassigned or cancelled with ✎ Edit.</p>`;
 }
 function waRemind(email,name,n){
   const ph=PHONES[email];
@@ -700,6 +701,39 @@ async function submitAssign(){
   let n=0; for(let i=0;i<descs.length;i++){ const t=descs[i].value.trim(); if(!t)continue; await rpc('task_create',{p_title:t,p_detail:null,p_assignee_email:who,p_due:dates[i].value}); n++; }
   if(!n)return toast('Add at least one task'); toast(n+' task(s) assigned'); await refreshBadges(); go('pending');
 }
+
+// ---- edit an assigned one-off task (07-Dec-2026, for Smita) ----
+// public.task_edit allows the assigner or a DIRECTOR/ADMIN, open tasks only. A changed due
+// date still goes through kart.task_revisions with a reason, and every edit is appended to
+// the task's remarks - so editing never quietly rewrites history.
+const canEditTask=t=>!!t&&t.status==='OPEN'&&(isAdmin()||t.assigned_by_email===ME.email);
+function taskEdit(id){ const t=TASKS[id]; if(!t)return toast('Task not found — refresh the screen');
+  const opts=USERS.map(u=>`<option value="${esc(u.email)}"${u.email===t.assignee_email?' selected':''}>${esc(u.full_name)}</option>`).join('');
+  dlg(`<div class="ph"><h2>Edit task <span class="idbadge">${esc(t.task_no||'')}</span></h2></div>
+  <label class="lb">Task description</label><textarea id="te-title" class="inp" rows="3">${esc(t.title)}</textarea>
+  <label class="lb">Assigned to</label><select id="te-who" class="inp">${opts}</select>
+  <label class="lb">Due date</label><input id="te-due" type="date" class="inp" value="${t.due_current}" oninput="teDueHint('${id}')">
+  <label class="lb">Reason <span id="te-hint" style="color:var(--muted);font-weight:400">(optional — required only if you change the due date)</span></label>
+  <textarea id="te-r" class="inp" rows="2" placeholder="e.g. assigned to the wrong person"></textarea>
+  <p style="color:var(--muted);font-size:12px;margin-top:8px">Assigned by ${esc(t.assigned_by_name||'')} · originally due ${fmt(t.due_original)}. The change is recorded on the task.</p>
+  <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn green" onclick="taskEditGo('${id}')">Save changes</button>
+    <button class="btn" onclick="closeDlg()">Close</button>
+    <button class="btn" style="margin-left:auto;color:var(--bad)" onclick="taskCancelGo('${id}')">Cancel this task</button></div>`); }
+function teDueHint(id){ const ch=$('#te-due').value!==TASKS[id].due_current;
+  $('#te-hint').textContent=ch?'(required — the due date is changing)':'(optional — required only if you change the due date)';
+  $('#te-hint').style.color=ch?'var(--bad)':'var(--muted)'; }
+async function taskEditGo(id){ const t=TASKS[id];
+  const title=$('#te-title').value.trim(), who=$('#te-who').value, due=$('#te-due').value, r=$('#te-r').value.trim();
+  if(!title)return toast('Task description is required'); if(!due)return toast('Due date is required');
+  if(due!==t.due_current && r.length<5)return toast('Give a reason for moving the due date (at least 5 characters)');
+  if(title===t.title && who===t.assignee_email && due===t.due_current)return toast('Nothing changed');
+  await rpc('task_edit',{p_task_id:id,p_title:title,p_detail:t.detail,p_assignee_email:who,p_due:due,p_reason:r||null});
+  closeDlg(); toast(who!==t.assignee_email?'Task moved to '+((USERS.find(u=>u.email===who)||{}).full_name||who):'Task updated');
+  await refreshBadges(); await render[TAB](); if(TAB==='pending'&&PEND[who])pendSel(who); }
+async function taskCancelGo(id){ const r=prompt('Cancel this task? It will be closed (not deleted). Reason:','Assigned by mistake');
+  if(r===null)return; if(r.trim().length<3)return toast('Give a short reason');
+  await rpc('task_cancel',{p_task_id:id,p_reason:r.trim()}); closeDlg(); toast('Task cancelled');
+  const who=TASKS[id].assignee_email; await refreshBadges(); await render[TAB](); if(TAB==='pending'&&PEND[who])pendSel(who); }
 
 // ---- actions (every write goes through a guarded RPC) ----
 async function doDone(id){ await rpc('task_done',{p_task_id:id}); toast('Done ✓'); await refreshBadges(); render[TAB](); }
