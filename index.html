@@ -527,28 +527,12 @@ function drawInternal(){
         <thead><tr><th style="width:46%">Particulars</th><th class="num" style="width:18%">Quantity</th><th class="num" style="width:22%">Value</th><th style="width:14%">Status</th></tr></thead>
         <tbody>
           <tr><td><span class="rowlbl">Purchase orders — live</span><span class="rowsub">Excluding dispatch-derived sales records</span></td>
-              <td class="num">${n0(o.pos_live)}</td><td class="num">${money_ok?money(o.book_value):'—'}</td><td></td></tr>
-          <tr><td><span class="rowlbl">Open order lines</span><span class="rowsub">Not yet fully dispatched</span></td>
-              <td class="num">${n0(o.lines_open)}</td><td class="num">${money_ok?money(o.open_value):'—'}</td><td></td></tr>
-          <tr><td><span class="rowlbl">Lines past delivery period</span><span class="rowsub">In ${o.pos_overdue} purchase orders</span></td>
-              <td class="num ${o.lines_overdue?'neg':''}">${n0(o.lines_overdue)}</td><td class="num">—</td>
-              <td>${o.lines_overdue?'<span class="badge red">Overdue</span>':'<span class="badge green">On time</span>'}</td></tr>
-          <tr><td><span class="rowlbl">Liquidated damages exposure</span><span class="rowsub">Government orders only; private orders carry no LD</span></td>
-              <td class="num">${ld.lines_exposed||0} lines</td><td class="num ${ld.amount>0?'neg':''}">${money_ok?money(ld.amount||0):'—'}</td>
-              <td>${ld.amount>0?'<span class="badge amber">At risk</span>':'<span class="badge green">Nil</span>'}</td></tr>
-          <tr><td><span class="rowlbl">Dispatches, last 30 days</span><span class="rowsub">Consignments despatched</span></td>
-              <td class="num">${n0(b.dispatch_30d?.count)}</td><td class="num">—</td><td></td></tr>
-          <tr><td><span class="rowlbl">Production, last 30 days</span><span class="rowsub">Rolled tonnage</span></td>
-              <td class="num">${n0(pr.mt_30d)} MT</td><td class="num">—</td>
-              <td>${(pr.utilisation_pct??100)<70?'<span class="badge red">Below plan</span>':'<span class="badge green">On plan</span>'}</td></tr>
-          <tr><td><span class="rowlbl">Material receipts, last 30 days</span><span class="rowsub">${rc.no_po||0} received without a written order</span></td>
-              <td class="num">${n0(rc.count_30d)}</td><td class="num">${money_ok?money(rc.value_30d):'—'}</td>
-              <td>${rc.no_po?'<span class="badge amber">Check</span>':''}</td></tr>
+              <td class="num">${n0(o.pos_live)}</td><td class="num">—</td><td></td></tr>
+          <tr><td><span class="rowlbl">Pending orders</span><span class="rowsub">Value still to be dispatched</span></td>
+              <td class="num">—</td><td class="num">${money_ok?money(o.open_value):'—'}</td><td></td></tr>
           <tr><td><span class="rowlbl">Enquiries received</span><span class="rowsub">${s.quoted||0} quoted, ${s.not_quoted||0} not quoted</span></td>
               <td class="num">${n0(s.enquiries)}</td><td class="num">${money_ok?money(s.quoted_value):'—'}</td>
               <td>${s.not_quoted?'<span class="badge amber">Follow up</span>':'<span class="badge green">All quoted</span>'}</td></tr>
-          <tr class="total"><td>Order book booked this year</td><td class="num">${n0(o.pos_live)} orders</td>
-              <td class="num">${money_ok?money(o.book_value):'—'}</td><td></td></tr>
         </tbody>
       </table>
     </div>
