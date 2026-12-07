@@ -128,6 +128,17 @@
   #screen-app,#screen-login,#screen-denied{display:none}
   footer{text-align:center;font-size:11.5px;color:var(--ink-3);padding:22px 14px 30px}
 
+  /* ---------- Weekly plan vs actual entry ---------- */
+  dialog.pva{border:1px solid var(--line);border-radius:4px;padding:0;max-width:720px;width:96%}
+  dialog.pva::backdrop{background:rgba(13,42,71,.45)}
+  dialog.pva .dh{background:var(--head);padding:11px 15px;font-weight:700;color:var(--navy);display:flex;align-items:center}
+  dialog.pva .dh button{margin-left:auto}
+  dialog.pva .db{padding:12px 15px 16px}
+  dialog.pva h4{font-size:13px;color:var(--navy);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.5px}
+  dialog.pva td input{width:110px;text-align:right;padding:5px 8px}
+  dialog.pva .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+  dialog.pva .acts .btn{width:auto;margin:0;padding:7px 16px;font-size:13px}
+
   /* ---------- Print ---------- */
   @media print{
     body{background:#fff;font-size:11pt}
@@ -313,7 +324,7 @@ const SUPABASE_URL="https://xpacvqbmpvcwhcimieaq.supabase.co";
 const ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhwYWN2cWJtcHZjd2hjaW1pZWFxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NTczNzEsImV4cCI6MjA5OTMzMzM3MX0.88Q1E70WK8kO6osdre4a9yHmTPdAuRYau_ihxD5fl0c";
 const sb=supabase.createClient(SUPABASE_URL,ANON_KEY);
 const $=id=>document.getElementById(id);
-let ME=null, B=null, CP=null, PM=false;
+let ME=null, B=null, CP=null, PM=false, PV=null;
 
 const esc=t=>(t??'').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const n0=v=>v==null?'—':Number(v).toLocaleString('en-IN',{maximumFractionDigits:0});
@@ -491,6 +502,8 @@ function drawInternal(){
       ${kpi('','Rolled since '+dl(pr.fy_from),n0(pr.mt_fy)+' MT','Up to '+dl(pr.last_day))}
     </div>
 
+    ${pvaSection()}
+
     <h2 class="sec">Requires your decision</h2>
     <div class="panel">
       <div class="phead">Open items, most urgent first<span class="note">${acts.length} item${acts.length===1?'':'s'}</span></div>
@@ -552,6 +565,99 @@ function drawInternal(){
   setCnt('c-ord',o.pos_overdue); setCnt('c-sal',s.not_quoted);
   setCnt('c-prd',pr.needs_review); setCnt('c-kar',(b.me||{}).tasks_overdue);
 }
+// ---------- weekly division-wise planned vs actual ----------
+const DIV={RM:'Rolling Mill',FP:'Fish Plate',ML:'Metal Liner'};
+const n3=v=>v==null?'—':Number(v).toLocaleString('en-IN',{minimumFractionDigits:3,maximumFractionDigits:3});
+const pct=(a,p)=>(a==null||!p)?'—':(100*a/p).toFixed(1)+'%';
+function pctCls(a,p){ if(a==null||!p) return ''; const x=a/p; return x>=0.95?'':x>=0.8?'':'neg'; }
+function pvaSection(){
+  const v=PV||{}; const by=(arr,d)=>(arr||[]).find(r=>r.division===d)||{};
+  const L=v.last||{}, T=v.this||{}, F=v.fy;
+  const canEdit=ME&&(ME.role==='ADMIN'||ME.role==='DIRECTOR');
+  const tot=(arr,k)=>(arr||[]).reduce((s,r)=>s+(r[k]==null?0:Number(r[k])),0);
+  const has=(arr,k)=>(arr||[]).some(r=>r[k]!=null);
+  const line=(d,lbl,cls)=>{
+    const t=d?by(T.rows,d):{tp:1}, l=d?by(L.rows,d):{}, f=d?by(F,d):{};
+    const tp=d?t.plan_mt:(has(T.rows,'plan_mt')?tot(T.rows,'plan_mt'):null);
+    const lp=d?l.plan_mt:(has(L.rows,'plan_mt')?tot(L.rows,'plan_mt'):null);
+    const la=d?l.actual_mt:(has(L.rows,'actual_mt')?tot(L.rows,'actual_mt'):null);
+    const fp=d?f.plan_mt:(has(F,'plan_mt')?tot(F,'plan_mt'):null);
+    const fa=d?f.actual_mt:(has(F,'actual_mt')?tot(F,'actual_mt'):null);
+    return `<tr class="${cls||''}"><td>${d?`<span class="rowlbl">${lbl}</span>`:lbl}</td>
+      <td class="num">${n3(tp)}</td>
+      <td class="num">${n3(lp)}</td><td class="num">${n3(la)}</td><td class="num ${pctCls(la,lp)}">${pct(la,lp)}</td>
+      <td class="num">${n3(fp)}</td><td class="num">${n3(fa)}</td><td class="num ${pctCls(fa,fp)}">${pct(fa,fp)}</td></tr>`;
+  };
+  return `<h2 class="sec">Division-wise planned vs actual (MT)</h2>
+    <div class="panel">
+      <div class="phead">Weekly figures, posted every Monday after verification
+        <span class="note">${L.week_start?'Last verified week: '+dl(L.week_start)+' – '+dl(addDays(L.week_start,6)):'No week verified yet'}</span>
+        ${canEdit?`<button class="btn-sm noprint" onclick="pvaOpen()">Monday entry &rsaquo;</button>`:''}</div>
+      <table>
+        <thead><tr><th>Division</th><th class="num">This week plan<br><span style="font-weight:400;text-transform:none">${T.week_start?'w/c '+dl(T.week_start):''}</span></th>
+          <th class="num">Last week plan</th><th class="num">Last week actual</th><th class="num">Achieved</th>
+          <th class="num">Plan since ${dl(v.fy_from)}</th><th class="num">Actual since ${dl(v.fy_from)}</th><th class="num">Achieved</th></tr></thead>
+        <tbody>${['RM','FP','ML'].map(d=>line(d,DIV[d])).join('')}${line(null,'Total','total')}</tbody>
+      </table>
+    </div>`;
+}
+function addDays(d,n){const x=new Date(d+'T00:00');x.setDate(x.getDate()+n);
+  return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');}
+function mondayOf(d){const x=new Date(d+'T00:00');const k=(x.getDay()+6)%7;x.setDate(x.getDate()-k);
+  return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');}
+let PVA_THIS=null, PVA_LAST=null;
+async function pvaOpen(){
+  let dlg=$('pva-dlg');
+  if(!dlg){dlg=document.createElement('dialog');dlg.id='pva-dlg';dlg.className='pva';document.body.appendChild(dlg);}
+  dlg.innerHTML='<div class="dh">Monday entry — planned vs actual<button class="btn-sm" onclick="this.closest(\'dialog\').close()">Close</button></div><div class="db"><p class="muted">Loading…</p></div>';
+  if(!dlg.open) dlg.showModal();
+  const thisMon=mondayOf(B.as_of), lastMon=addDays(thisMon,-7);
+  const [a,b]=await Promise.all([sb.rpc('pva_week',{p_week:thisMon}),sb.rpc('pva_week',{p_week:lastMon})]);
+  if(a.error||b.error){dlg.querySelector('.db').innerHTML='<div class="msg err">'+esc((a.error||b.error).message)+'</div>';return;}
+  PVA_THIS=a.data; PVA_LAST=b.data; pvaDraw();
+}
+function pvaDraw(){
+  const T=PVA_THIS,L=PVA_LAST, dlg=$('pva-dlg');
+  const tPosted=T.rows.every(r=>r.plan_status==='POSTED'), lPosted=L.rows.every(r=>r.actual_status==='POSTED');
+  const inp=(id,val,dis)=>`<input id="${id}" type="number" step="0.001" min="0" value="${val==null?'':val}" ${dis?'disabled':''}>`;
+  dlg.querySelector('.db').innerHTML=`
+    <h4>1. Last week's actual — ${dl(L.week_start)} to ${dl(L.week_end)}</h4>
+    <p class="muted">Pre-filled from records: Rolling Mill from the mill production log; Fish Plate and Metal Liner from the Director Daily Report. Check each figure, correct it if needed, then verify and post.</p>
+    <div class="panel"><table><thead><tr><th>Division</th><th class="num">From records</th><th>Days found</th><th class="num">Verified actual (MT)</th><th>Status</th></tr></thead><tbody>
+    ${L.rows.map(r=>`<tr><td class="rowlbl">${DIV[r.division]}</td><td class="num">${n3(r.auto_mt)}</td>
+      <td>${r.days_with_data} day(s)${r.days_signed!=null?' · '+r.days_signed+' signed':''}</td>
+      <td class="num">${inp('pa-'+r.division, r.actual_mt!=null?r.actual_mt:r.auto_mt, r.actual_status==='POSTED')}</td>
+      <td>${r.actual_status==='POSTED'?'<span class="badge green">Posted</span>':'<span class="badge amber">Draft</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="acts">${lPosted?`<button class="btn ghost" onclick="pvaReopen('ACTUAL')">Reopen</button>`
+      :`<button class="btn ghost" onclick="pvaSave('ACTUAL',false)">Save draft</button><button class="btn" onclick="pvaSave('ACTUAL',true)">Verify &amp; post actual</button>`}</div>
+
+    <h4>2. This week's plan — ${dl(T.week_start)} to ${dl(T.week_end)}</h4>
+    <div class="panel"><table><thead><tr><th>Division</th><th class="num">Planned (MT)</th><th>Status</th></tr></thead><tbody>
+    ${T.rows.map(r=>`<tr><td class="rowlbl">${DIV[r.division]}</td>
+      <td class="num">${inp('pp-'+r.division, r.plan_mt, r.plan_status==='POSTED')}</td>
+      <td>${r.plan_status==='POSTED'?'<span class="badge green">Posted</span>':'<span class="badge amber">Draft</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="acts">${tPosted?`<button class="btn ghost" onclick="pvaReopen('PLAN')">Reopen</button>`
+      :`<button class="btn ghost" onclick="pvaSave('PLAN',false)">Save draft</button><button class="btn" onclick="pvaSave('PLAN',true)">Verify &amp; post plan</button>`}</div>
+    <div id="pva-msg" class="msg"></div>`;
+}
+async function pvaSave(kind,post){
+  const W=kind==='PLAN'?PVA_THIS:PVA_LAST, pre=kind==='PLAN'?'pp-':'pa-', vals={};
+  ['RM','FP','ML'].forEach(d=>{vals[d]=$(pre+d).value;});
+  if(post&&!confirm(`Post ${kind==='PLAN'?'the plan':'the actuals'} for the week of ${dl(W.week_start)}? Posted figures appear on the dashboard and are locked.`)) return;
+  const{error}=await sb.rpc('pva_save',{p_week:W.week_start,p_kind:kind,p_vals:vals,p_note:null,p_post:post});
+  if(error){msg('pva-msg',error.message,'err');return;}
+  await pvaOpen(); msg('pva-msg',post?'Posted.':'Draft saved.','ok');
+  if(post) refresh();
+}
+async function pvaReopen(kind){
+  const W=kind==='PLAN'?PVA_THIS:PVA_LAST;
+  const why=prompt('Reason for reopening (at least 5 characters):'); if(!why) return;
+  const{error}=await sb.rpc('pva_reopen',{p_week:W.week_start,p_kind:kind,p_reason:why});
+  if(error){msg('pva-msg',error.message,'err');return;}
+  await pvaOpen(); refresh();
+}
 function setCnt(id,v){const e=$(id); if(!e)return; if(v>0){e.textContent=v>99?'99+':v;e.style.display='flex';}else e.style.display='none';}
 
 // ---------- export ----------
@@ -586,7 +692,8 @@ function exportExcel(){
 // ---------- load ----------
 async function refresh(){
   $('body').innerHTML='<p class="muted" style="padding:40px;text-align:center">Loading figures…</p>';
-  const [br,cr]=await Promise.all([sb.rpc('director_brief'),sb.rpc('company_profile')]);
+  const [br,cr,pv]=await Promise.all([sb.rpc('director_brief'),sb.rpc('company_profile'),sb.rpc('pva_brief')]);
+  PV=pv.error?null:pv.data;
   if(br.error){$('body').innerHTML='<div class="panel"><div style="padding:16px"><b>Could not load the dashboard.</b><div class="muted">'+esc(br.error.message)+'</div></div></div>';return;}
   B=br.data; CP=cr.error?null:cr.data;
   $('asof').textContent=dl(B.as_of);
