@@ -485,13 +485,10 @@ function drawInternal(){
   $('body').innerHTML=`
     <h2 class="sec">Key figures</h2>
     <div class="kpis">
-      ${money_ok?kpi('','Order book, still to ship',money(o.open_value),`${o.lines_open} open lines in ${o.pos_open} orders`)
-                :kpi('','Open order lines',n0(o.lines_open),`Across ${o.pos_open} purchase orders`)}
-      ${money_ok?kpi('','Booked this year',money(o.book_value),`${o.pos_live} purchase orders`):''}
-      ${kpi(o.lines_overdue?'red':'green','Lines past delivery period',n0(o.lines_overdue),o.lines_overdue?`In ${o.pos_overdue} orders`:'All within date')}
-      ${money_ok?kpi(ld.amount>0?'amber':'green','Liquidated damages exposure',money(ld.amount||0),`${ld.lines_exposed||0} lines exposed`):''}
+      ${money_ok?kpi('','Pending orders',money(o.open_value),'')
+                :kpi('','Pending order lines',n0(o.lines_open),'')}
       ${kpi((pr.utilisation_pct??100)<70?'red':'green','Mill utilisation',(pr.utilisation_pct??'—')+'%',`${pr.prod_days||0} running days of ${pr.days||0}`)}
-      ${kpi('','Rolled, last 30 days',n0(pr.mt_30d)+' MT','Last entry '+dl(pr.last_day))}
+      ${kpi('','Rolled since '+dl(pr.fy_from),n0(pr.mt_fy)+' MT','Up to '+dl(pr.last_day))}
     </div>
 
     <h2 class="sec">Requires your decision</h2>
