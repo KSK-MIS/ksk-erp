@@ -177,9 +177,9 @@
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0">Rate history by drawing</h2>
+    <h2 style="margin-top:0">Rate history by drawing (₹/kg)</h2>
     <div class="mm-sel"><label>Drawing<select id="s-drg"></select></label></div>
-    <p class="muted" style="margin-top:6px">Median final rate per unit (basic + freight + GST, as IREPS ranks) by quarter of closing. A drawing can be tendered per piece, set or MT, so check odd jumps in the tender list below.</p>
+    <p class="muted" style="margin-top:6px">Median ₹ per kg by quarter of closing, excluding GST, including packing, freight and forwarding. Fish plates are per kg of one plate, with bolts, nuts, washers and clamps taken out of sets and pairs. Only drawings with a weight on file are listed.</p>
     <div class="mm-leg"><span><i style="background:#c9a227"></i>L1 rate</span><span><i style="background:#0f2440"></i>KSK rate</span></div>
     <div class="mm-chart" id="c-rate"></div>
   </div>
@@ -187,7 +187,7 @@
   <h2>Rates per kg <span class="muted" id="kg-sub"></span></h2>
   <div class="card mm-tw">
     <p class="muted" style="margin:0 0 8px">₹ per kg excluding GST: basic less discount, plus packing, freight and forwarding, divided by the weight of the tender's unit. Difference = KSK ₹/kg − L1 ₹/kg (0 when KSK was L1).</p>
-    <table><thead><tr><th>Drawing</th><th class="n">kg / unit</th><th class="n">Items</th><th class="n">L1 ₹/kg (median)</th><th class="n">KSK ₹/kg (median)</th><th class="n">Avg difference ₹/kg</th><th class="n">Last 12 months</th></tr></thead>
+    <table><thead><tr><th>Drawing</th><th class="n">kg used</th><th class="n">Items</th><th class="n">L1 ₹/kg (median)</th><th class="n">KSK ₹/kg (median)</th><th class="n">Avg difference ₹/kg</th><th class="n">Last 12 months</th></tr></thead>
     <tbody id="t-kgd"></tbody></table>
   </div>
   <div class="card mm-tw">
@@ -195,7 +195,7 @@
     <table><thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing</th><th>Unit → weight basis</th><th>KSK rank</th><th>L1 firm</th><th class="n">L1 ₹/kg</th><th class="n">KSK ₹/kg</th><th class="n">Diff ₹/kg</th></tr></thead>
     <tbody id="t-kg"></tbody></table>
     <div class="row" style="margin-top:8px"><button class="a" id="kg-more">Show 40 more</button><span class="muted" id="kg-count"></span></div>
-    <p class="muted" style="margin-top:8px">Weights come from the cost sheets (fish plate, metal liner, switches, ISEJ, glued joint). Fish plate set = 2 plates, plus bolts, nuts and washers only when the tender description includes them; liners quoted per pair or set use both liners; switches, ISEJ and GIRJ use total weight including rails. Where the tender's unit gives an impossible ₹/kg for a fish plate, the other unit (plate ↔ set) is used and marked "unit inferred". Drawings with no weight on file are left out.</p>
+    <p class="muted" style="margin-top:8px">Weights come from the cost sheets (fish plate, metal liner, switches, ISEJ, glued joint). Fish plates are shown per kg of one plate: a pair is divided by 2; a set has the cost of its bolts, nuts, washers and clamps taken out (KSK's costs from the Fittings tab, only where the tender description mentions them) and is then divided by 2. Liners quoted per pair or set use both liners; switches, ISEJ and GIRJ use total weight including rails. Where the tender's unit gives an impossible ₹/kg for a fish plate, the other unit (plate ↔ set) is used and marked "unit inferred". Drawings with no weight on file are left out.</p>
   </div>
 
   <h2>Who wins</h2>
@@ -300,27 +300,29 @@ function chartGap(){
    .on('mousemove',(ev,r)=>showTip(tip,el,ev,[String(r.yr),'Median gap '+f1(r.median_gap)+'% above L1','over '+fi(r.ksk_bid-r.ksk_l1)+' items not won'])).on('mouseleave',()=>tip.hidden=true);
 }
 function drawingList(){
-  const m=new Map(); D.rates.filter(r=>r.category===PROD&&r.drawing_no).forEach(r=>m.set(r.drawing_no,(m.get(r.drawing_no)||0)+r.items));
+  const m=new Map(); ((KG&&KG.history)||[]).filter(r=>r.cat===PROD&&r.drg).forEach(r=>m.set(r.drg,(m.get(r.drg)||0)+num(r.items)));
   return [...m.entries()].sort((a,b)=>b[1]-a[1]).map(e=>e[0]);
 }
 function chartRate(){
   const list=drawingList(); if(!DRG||!list.includes(DRG)) DRG=list[0]||null;
   $('#s-drg').innerHTML=list.map(d=>`<option ${d===DRG?'selected':''}>${esc(d)}</option>`).join('');
-  const el=$('#c-rate'), rows=D.rates.filter(r=>r.category===PROD&&r.drawing_no===DRG).sort((a,b)=>a.period<b.period?-1:1);
-  if(!rows.length){ el.innerHTML='<p class="muted">No drawing-level rates for this product.</p>'; return; }
+  const el=$('#c-rate');
+  if(!KG || KGKEY!==PROD+'|'+(RLY||'')){ el.innerHTML='<p class="muted">Loading…</p>'; return; }
+  const rows=KG.history.filter(r=>r.cat===PROD&&r.drg===DRG).map(r=>({...r,l1kg:num(r.l1kg),kskkg:num(r.kskkg),items:num(r.items)})).sort((a,b)=>a.period<b.period?-1:1);
+  if(!rows.length){ el.innerHTML='<p class="muted">No drawings with a weight on file for this product yet.</p>'; return; }
   const H=260,m={t:14,r:16,b:30,l:58}, W0=el.clientWidth||320;
   const x=d3.scalePoint().domain(rows.map(r=>r.period)).range([m.l,W0-m.r]).padding(.3);
-  const vals=rows.flatMap(r=>[r.l1_tur,r.ksk_tur]).filter(v=>v!=null);
+  const vals=rows.flatMap(r=>[r.l1kg,r.kskkg]).filter(v=>v!=null);
   const y=d3.scaleLinear().domain([0,d3.max(vals)*1.1]).nice().range([H-m.b,m.t]);
-  const {svg}=frame(el,H,m,x,y,d3.format('~s'));
+  const {svg}=frame(el,H,m,x,y,v=>'₹'+v);
   const every=Math.max(1,Math.ceil(rows.length/Math.max(2,Math.floor((W0-m.l)/64))));
   svg.append('g').attr('class','ax').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).tickSizeOuter(0).tickValues(rows.map(r=>r.period).filter((_,i)=>i%every===0)));
-  [['l1_tur',GOLD],['ksk_tur',NAVY]].forEach(([k,c])=>{ const pts=rows.filter(r=>r[k]!=null);
+  [['l1kg',GOLD],['kskkg',NAVY]].forEach(([k,c])=>{ const pts=rows.filter(r=>r[k]!=null);
     svg.append('path').datum(pts).attr('fill','none').attr('stroke',c).attr('stroke-width',2).attr('d',d3.line().x(r=>x(r.period)).y(r=>y(r[k])));
     svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx',r=>x(r.period)).attr('cy',r=>y(r[k])).attr('r',3.5).attr('fill',c); });
   const tip=tipFor(el), w=Math.max(16,x.step());
   svg.append('g').selectAll('rect').data(rows).join('rect').attr('x',r=>x(r.period)-w/2).attr('width',w).attr('y',m.t).attr('height',H-m.b-m.t).attr('fill','transparent')
-    .on('mousemove',(ev,r)=>showTip(tip,el,ev,[DRG+' · '+r.period,'L1 rate '+fr(r.l1_tur),'KSK rate '+(r.ksk_tur==null?'did not bid':fr(r.ksk_tur)),fi(r.items)+' item(s)'])).on('mouseleave',()=>tip.hidden=true);
+    .on('mousemove',(ev,r)=>showTip(tip,el,ev,[DRG+' · '+r.period,'L1 ₹'+fr(r.l1kg)+'/kg','KSK '+(r.kskkg==null?'did not bid':'₹'+fr(r.kskkg)+'/kg'),fi(r.items)+' item(s)'])).on('mouseleave',()=>tip.hidden=true);
 }
 function compTable(){
   const rows=D.competitors.filter(r=>r.category===PROD).sort((a,b)=>b.l1_items-a.l1_items||b.items_bid-a.items_bid).slice(0,20);
@@ -355,7 +357,7 @@ async function loadKg(){
   $('#t-kgd').innerHTML='<tr><td colspan="7" class="muted">Loading…</td></tr>'; $('#t-kg').innerHTML='';
   const r=await sb.rpc('tnd_rate_per_kg',{p_category:PROD,p_railway:RLY});
   if(r.error){ $('#t-kgd').innerHTML=`<tr><td colspan="7" class="muted">Could not load: ${esc(r.error.message)}</td></tr>`; return; }
-  KG=r.data; KGKEY=key; KGSHOW=40; kgRender();
+  KG=r.data; KGKEY=key; KGSHOW=40; kgRender(); chartRate();
 }
 const sd = v => v==null ? '—' : (v>0?'+':'')+f1(v);
 function kgRender(){
@@ -368,7 +370,7 @@ function kgRender(){
   $('#t-kg').innerHTML=rows.map(x=>{ const d=num(x.d);
     return `<tr${x.flag?' style="opacity:.6"':''}><td>${fd((x.dt||'').slice(0,10))}</td><td>${esc(x.rly||'—')}</td><td>${esc(x.tn)}</td><td>${esc(x.drg||'—')}</td>
       <td title="${esc(x.desc||'')}">${esc(x.uom||'?')} → ${esc(x.basis)} (${fr(x.kg)} kg)${x.flag?' · <b>'+esc(x.flag)+'</b>':''}</td>
-      <td class="${x.kr==='L1'?'good':(x.kr?'':'mut')}">${esc(x.kr||'did not bid')}</td><td class="w">${esc(x.l1f||'—')}</td>
+      <td class="${num(x.kr)===1?'good':(x.kr?'':'mut')}">${x.kr?esc('L'+x.kr):'did not bid'}</td><td class="w">${esc(x.l1f||'—')}</td>
       <td class="n">${fr(x.l1kg)}</td><td class="n">${x.kskkg==null?'—':fr(x.kskkg)}</td>
       <td class="n ${d==null?'':(d>0?'badc':'good')}">${d==null?'—':(d===0?'L1':sd(d))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">No tenders.</td></tr>';
   $('#kg-count').textContent=`Showing ${Math.min(KGSHOW,all.length)} of ${all.length}`;
