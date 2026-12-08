@@ -544,6 +544,7 @@ function drawInternal(){
       <a class="mod" href="production.html"><b>Production</b><span>Daily mill output and material receipts</span><i class="cnt" id="c-prd"></i></a>
       <a class="mod" href="masters.html"><b>Masters</b><span>Customers, suppliers and item master</span></a>
       <a class="mod" href="kartavya.html"><b>Task List</b><span>Tasks, delegation and checklists</span><i class="cnt" id="c-kar"></i></a>
+      ${ME&&ME.role==='DIRECTOR'?'<a class="mod" href="market.html"><b>Tender Market Map</b><span>Tabulations, competitors and rate history · Director only</span></a>':''}
     </div>`;
 
   setCnt('c-ord',o.pos_overdue); setCnt('c-sal',s.not_quoted);
@@ -783,8 +784,8 @@ sb.auth.onAuthStateChange((_e,s)=>route(s));
    module names, order and per-person visibility all follow the database grid.
    Fails safe: on any error the existing static menu is left untouched. */
 (function(){
-  var HREF={sales:'sales.html',orders:'orders.html',production:'production.html',kartavya:'kartavya.html',ddr:'ddr.html',masters:'masters.html'};
-  var ICON={sales:'₹',orders:'▦',production:'⚙',kartavya:'✓',ddr:'▤',masters:'☰'};
+  var HREF={sales:'sales.html',orders:'orders.html',production:'production.html',kartavya:'kartavya.html',ddr:'ddr.html',market:'market.html',masters:'masters.html'};
+  var ICON={sales:'₹',orders:'▦',production:'⚙',kartavya:'✓',ddr:'▤',market:'◎',masters:'☰'};
   async function render(){
     var nav=document.querySelector('.ksk-sb .nv'); if(!nav) return;
     var mods; try{ var r=await sb.rpc('my_modules'); mods=r&&r.data; }catch(e){ return; }

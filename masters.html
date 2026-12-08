@@ -358,8 +358,8 @@ render.cov = async () => {
    module names, order and per-person visibility all follow the database grid.
    Fails safe: on any error the existing static menu is left untouched. */
 (function(){
-  var HREF={sales:'sales.html',orders:'orders.html',production:'production.html',kartavya:'kartavya.html',ddr:'ddr.html',masters:'masters.html'};
-  var ICON={sales:'₹',orders:'▦',production:'⚙',kartavya:'✓',ddr:'▤',masters:'☰'};
+  var HREF={sales:'sales.html',orders:'orders.html',production:'production.html',kartavya:'kartavya.html',ddr:'ddr.html',market:'market.html',masters:'masters.html'};
+  var ICON={sales:'₹',orders:'▦',production:'⚙',kartavya:'✓',ddr:'▤',market:'◎',masters:'☰'};
   async function render(){
     var nav=document.querySelector('.ksk-sb .nv'); if(!nav) return;
     var mods; try{ var r=await sb.rpc('my_modules'); mods=r&&r.data; }catch(e){ return; }
