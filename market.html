@@ -368,7 +368,7 @@ function kgRender(){
   $('#t-kg').innerHTML=rows.map(x=>{ const d=num(x.d);
     return `<tr${x.flag?' style="opacity:.6"':''}><td>${fd((x.dt||'').slice(0,10))}</td><td>${esc(x.rly||'—')}</td><td>${esc(x.tn)}</td><td>${esc(x.drg||'—')}</td>
       <td title="${esc(x.desc||'')}">${esc(x.uom||'?')} → ${esc(x.basis)} (${fr(x.kg)} kg)${x.flag?' · <b>'+esc(x.flag)+'</b>':''}</td>
-      <td class="${x.kr==='L1'?'good':(x.kr?'':'mut')}">${esc(x.kr||'did not bid')}</td><td class="w">${esc(x.l1f||'—')}</td>
+      <td class="${num(x.kr)===1?'good':(x.kr?'':'mut')}">${x.kr?esc('L'+x.kr):'did not bid'}</td><td class="w">${esc(x.l1f||'—')}</td>
       <td class="n">${fr(x.l1kg)}</td><td class="n">${x.kskkg==null?'—':fr(x.kskkg)}</td>
       <td class="n ${d==null?'':(d>0?'badc':'good')}">${d==null?'—':(d===0?'L1':sd(d))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">No tenders.</td></tr>';
   $('#kg-count').textContent=`Showing ${Math.min(KGSHOW,all.length)} of ${all.length}`;
