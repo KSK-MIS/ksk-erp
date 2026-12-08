@@ -152,7 +152,7 @@
 <main id="main">
   <div class="card"><p class="mm-lede" id="lede">Loading…</p><p class="muted" id="fresh" style="margin-top:6px"></p></div>
 
-  <h2>All products</h2>
+  <h2>All products <span class="muted" id="sum-rly"></span></h2>
   <div class="card mm-tw"><table>
     <thead><tr><th>Product</th><th class="n">Items</th><th class="n">KSK bid</th><th class="n">KSK L1</th><th class="n">Win rate</th><th class="n">Median gap to L1</th><th class="n">Avg bidders</th><th>From</th><th>To</th></tr></thead>
     <tbody id="t-sum"></tbody></table>
@@ -165,6 +165,8 @@
         <option value="FISH_PLATE">Fish plate</option><option value="SWITCH">Switches</option><option value="ISEJ">ISEJ</option>
         <option value="GIRJ">GIRJ</option><option value="METAL_LINER">Metal liner</option><option value="OTHER">Other items (ZTLF, TWSEJ, ERC, angles…)</option>
       </select></label>
+    <label>Railway
+      <select id="s-rly"><option value="">All railways</option></select></label>
   </div>
 
   <div class="mm-kpi" id="kpi"></div>
@@ -186,7 +188,7 @@
   <div class="card mm-tw"><table>
     <thead><tr><th>Firm</th><th>City</th><th class="n">L1 items</th><th class="n">Items bid</th><th class="n">Lines vs KSK</th><th class="n">Beat KSK</th><th class="n">Their rate vs KSK</th></tr></thead>
     <tbody id="t-comp"></tbody></table>
-    <p class="muted" style="margin-top:8px">Top 20 firms with 3+ items in this product. "Beat KSK" = consignee lines where both bid and the firm was cheaper. Red = typically cheaper than KSK.</p>
+    <p class="muted" style="margin-top:8px">Top 20 firms in this product (3+ items when all railways are shown). "Beat KSK" = consignee lines where both bid and the firm was cheaper. Red = typically cheaper than KSK.</p>
   </div>
 
   <h2>Latest tenders</h2>
@@ -211,7 +213,7 @@ const sb = supabase.createClient("https://xpacvqbmpvcwhcimieaq.supabase.co",
 const $ = s => document.querySelector(s);
 const LABEL = { FISH_PLATE:'Fish plate', SWITCH:'Switches', ISEJ:'ISEJ', GIRJ:'GIRJ', METAL_LINER:'Metal liner', OTHER:'Other items' };
 const NAVY='#0f2440', GOLD='#c9a227', MUTED='#d5dce6';
-let ME=null, D=null, PROD='FISH_PLATE', DRG=null, SHOW=30;
+let ME=null, D=null, PROD='FISH_PLATE', DRG=null, SHOW=30, RLY=null, RLYS=[];
 const esc = t => (t??'').toString().replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const num = v => v==null||v==='' ? null : Number(v);
 const fi = v => v==null ? '—' : Number(v).toLocaleString('en-IN');
@@ -224,14 +226,18 @@ function lede(){
   const s=D.summary, bid=s.reduce((a,r)=>a+r.ksk_bid,0), l1=s.reduce((a,r)=>a+r.ksk_l1,0);
   const main=s.filter(r=>r.category!=='OTHER');
   const best=[...main].sort((a,b)=>(b.win_pct||0)-(a.win_pct||0))[0], wide=[...main].sort((a,b)=>(b.median_gap||0)-(a.median_gap||0))[0];
-  $('#lede').innerHTML=`KSK bid on <b>${fi(bid)}</b> tender items and was L1 on <b>${fi(l1)}</b> (<b>${pc(bid?100*l1/bid:null)}</b>). The best hit rate is in <b>${esc(LABEL[best.category])}</b> at <b>${pc(best.win_pct)}</b>; the widest gap is in <b>${esc(LABEL[wide.category])}</b>, where KSK typically sits <b>${pc(wide.median_gap)}</b> above the winning rate.`;
+  const where0 = RLY ? `On <b>${esc(RLY)}</b>,` : '';
+  if(!best||!wide){ $('#lede').innerHTML=`${where0} KSK bid on <b>${fi(bid)}</b> tender items and was L1 on <b>${fi(l1)}</b>.`; $('#sum-rly').textContent = RLY ? '· '+RLY : ''; $('#fresh').textContent='Live from the ERP · loaded '+new Date(D.refreshed_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}); return; }
+  const where = RLY ? `On <b>${esc(RLY)}</b>,` : '';
+  $('#lede').innerHTML=`${where} KSK bid on <b>${fi(bid)}</b> tender items and was L1 on <b>${fi(l1)}</b> (<b>${pc(bid?100*l1/bid:null)}</b>). The best hit rate is in <b>${esc(LABEL[best.category])}</b> at <b>${pc(best.win_pct)}</b>; the widest gap is in <b>${esc(LABEL[wide.category])}</b>, where KSK typically sits <b>${pc(wide.median_gap)}</b> above the winning rate.`;
+  $('#sum-rly').textContent = RLY ? '· '+RLY : '';
   $('#fresh').textContent='Live from the ERP · loaded '+new Date(D.refreshed_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});
 }
 function sumTable(){
   $('#t-sum').innerHTML=[...D.summary].sort((a,b)=>b.items-a.items).map(r=>`<tr>
     <td><a href="#" data-p="${esc(r.category)}">${esc(LABEL[r.category]||r.category)}</a></td><td class="n">${fi(r.items)}</td><td class="n">${fi(r.ksk_bid)}</td><td class="n">${fi(r.ksk_l1)}</td>
     <td class="n">${pc(r.win_pct)}</td><td class="n">${pc(r.median_gap)}</td><td class="n">${f1(r.avg_bidders)}</td><td>${fd(r.first_date)}</td><td>${fd(r.last_date)}</td></tr>`).join('');
-  document.querySelectorAll('#t-sum a[data-p]').forEach(a=>a.onclick=e=>{e.preventDefault(); PROD=a.dataset.p; $('#s-prod').value=PROD; DRG=null; SHOW=30; product(); $('#s-prod').scrollIntoView({behavior:'smooth'});});
+  document.querySelectorAll('#t-sum a[data-p]').forEach(a=>a.onclick=e=>{e.preventDefault(); PROD=a.dataset.p; $('#s-prod').value=PROD; DRG=null; SHOW=30; rlyOptions(); product(); $('#s-prod').scrollIntoView({behavior:'smooth'});});
 }
 function kpi(){
   const r=D.summary.find(x=>x.category===PROD)||{};
@@ -317,6 +323,18 @@ function recTable(){
   $('#rec-count').textContent=`Showing ${Math.min(SHOW,all.length)} of ${all.length}`;
   $('#more').hidden = SHOW>=all.length;
 }
+function rlyOptions(){
+  const list=RLYS.filter(r=>r.category===PROD);
+  if(RLY && !list.some(r=>r.railway===RLY)) list.unshift({railway:RLY, items:0});
+  $('#s-rly').innerHTML='<option value="">All railways</option>'+list.map(r=>`<option value="${esc(r.railway)}" ${r.railway===RLY?'selected':''}>${esc(r.railway)} (${fi(r.items)})</option>`).join('');
+}
+async function load(){
+  $('#fresh').textContent='Loading…';
+  const r = await sb.rpc('tnd_market_map',{p_railway: RLY});
+  if(r.error){ $('#lede').textContent='Could not load the market map: '+r.error.message; return; }
+  D=r.data; if(D.railways) RLYS=D.railways.map(x=>({...x, items:num(x.items)}));
+  typed(); lede(); sumTable(); rlyOptions(); product();
+}
 function product(){ kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); }
 
 function typed(){
@@ -324,7 +342,8 @@ function typed(){
   N(D.summary,['items','ksk_bid','ksk_l1','win_pct','median_gap','avg_bidders']); N(D.trend,['yr','ksk_bid','ksk_l1','median_gap']);
   N(D.competitors,['items_bid','l1_items','vs_ksk','beat_ksk','median_vs_ksk_pct']); N(D.rates,['items','l1_tur','ksk_tur']); N(D.recent,['l1_tur','ksk_tur','ksk_gap_pct']);
 }
-$('#s-prod').onchange=e=>{ PROD=e.target.value; DRG=null; SHOW=30; product(); };
+$('#s-prod').onchange=e=>{ PROD=e.target.value; DRG=null; SHOW=30; rlyOptions(); product(); };
+$('#s-rly').onchange=e=>{ RLY=e.target.value||null; DRG=null; SHOW=30; load(); };
 $('#s-drg').onchange=e=>{ DRG=e.target.value; chartRate(); };
 $('#more').onclick=()=>{ SHOW+=30; recTable(); };
 let rz; window.addEventListener('resize',()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(D){ chartWin(); chartGap(); chartRate(); } },200); });
@@ -336,9 +355,7 @@ let rz; window.addEventListener('resize',()=>{ clearTimeout(rz); rz=setTimeout((
   if(error || !data?.length){ location.href='./index.html'; return; }
   ME=data[0]; $('#who').textContent = ME.full_name.split(' ')[0]+' · '+ME.role;
   if(ME.role!=='DIRECTOR'){ $('#main').innerHTML='<div class="card"><p class="mm-lede">This page is for the Director only.</p></div>'; return; }
-  const r = await sb.rpc('tnd_market_map');
-  if(r.error){ $('#lede').textContent='Could not load the market map: '+r.error.message; return; }
-  D=r.data; typed(); lede(); sumTable(); product();
+  await load();
 })();
 </script>
 <script>
