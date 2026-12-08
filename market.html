@@ -1,0 +1,365 @@
+<!doctype html>
+<!-- ============================================================
+     KSK ERP 1.0 — Tender Market Map (Director only)
+     Product-wise view of IREPS tabulations: KSK win rate, gap to L1,
+     rate history by drawing, competitor league, latest tenders.
+     Data: public.tnd_market_map() — refuses everyone but the Director.
+     Deploys on: GitHub Pages beside index.html. Upload whole, never edit.
+     ============================================================ -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tender Market Map · KSK ERP</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  :root { --navy:#0f2440; --navy2:#16345c; --gold:#c9a227; --bg:#f4f6f9; --ok:#1e7e34; --bad:#b02a37; --warn:#a96b00; }
+  * { box-sizing:border-box; margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { background:var(--bg); min-height:100vh; padding-bottom:70px; }
+  header { background:var(--navy); color:#fff; padding:12px 14px; display:flex; align-items:center; gap:10px; position:sticky; top:0; z-index:5; }
+  header a { color:var(--gold); text-decoration:none; font-size:20px; }
+  header h1 { font-size:16px; flex:1; } header h1 small { display:block; font-weight:400; opacity:.7; font-size:11px; }
+  .chip { background:var(--navy2); border:1px solid rgba(255,255,255,.25); border-radius:999px; padding:3px 9px; font-size:11.5px; }
+  nav { display:flex; overflow-x:auto; background:#fff; border-bottom:1px solid #e2e7ee; position:sticky; top:53px; z-index:4; }
+  nav button { flex:1; min-width:86px; padding:11px 6px; border:0; background:none; font-size:12.5px; font-weight:600; color:#667; border-bottom:3px solid transparent; cursor:pointer; }
+  nav button.on { color:var(--navy); border-color:var(--gold); }
+  main { max-width:100%; margin:0 auto; padding:12px; }
+  .card { background:#fff; border-radius:12px; box-shadow:0 1px 4px rgba(15,36,64,.08); padding:14px; margin-bottom:10px; }
+  .card.clickable { cursor:pointer; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; min-width:0; }
+  .t-title { font-size:14.5px; font-weight:600; color:#182b45; }
+  .t-sub { font-size:12px; color:#778; margin-top:2px; line-height:1.45; }
+  .tag { font-size:10.5px; font-weight:700; border-radius:6px; padding:3px 7px; white-space:nowrap; }
+  .tag.late { background:#fdeaea; color:var(--bad); } .tag.ok { background:#e6f4ea; color:var(--ok); }
+  .tag.soon { background:#fff3d6; color:var(--warn); } .tag.info { background:#e2ecff; color:#1c4fa0; }
+  .tag.Railway { background:#e2ecff; color:#1c4fa0; }
+  .tag.Fabrication { background:#efe7f7; color:#5b3a86; }
+  .tag.RollingMill { background:#e8f0ea; color:#2e6b3e; }
+  button.a { border:0; border-radius:8px; padding:8px 11px; font-size:12.5px; font-weight:600; cursor:pointer; background:#e8ecf2; color:var(--navy); }
+  button.a.gold { background:var(--gold); color:var(--navy); } button.a.dark { background:var(--navy); color:#fff; }
+  input, select, textarea { width:100%; padding:11px; border:1px solid #cfd6e0; border-radius:9px; font-size:14px; margin-top:6px; background:#fff; }
+  label { font-size:11.5px; color:#556; display:block; margin-top:8px; }
+  h2 { font-size:13.5px; color:var(--navy); margin:14px 2px 8px; }
+  .muted { color:#778; font-size:12.5px; }
+  .kpi { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
+  .kpi div { background:#fff; border-radius:10px; padding:10px; text-align:center; box-shadow:0 1px 3px rgba(15,36,64,.07); }
+  .kpi b { font-size:19px; color:var(--navy); display:block; } .kpi span { font-size:10.5px; color:#788; }
+  .kpi .alert b { color:var(--bad); }
+  .bar { height:6px; background:#eef1f5; border-radius:99px; overflow:hidden; margin-top:7px; }
+  .bar i { display:block; height:100%; background:var(--ok); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { text-align:left; color:#788; font-size:10.5px; padding:6px 4px; border-bottom:1px solid #eef; }
+  td { padding:8px 4px; border-bottom:1px solid #f2f4f8; }
+  td.n, th.n { text-align:right; }
+  /* funnel */
+  .fstep { background:#fff; border-radius:12px; padding:12px 14px; margin-bottom:6px; box-shadow:0 1px 3px rgba(15,36,64,.07); position:relative; overflow:hidden; }
+  .fstep i.fill { position:absolute; inset:0 auto 0 0; background:#eef3fb; z-index:0; }
+  .fstep .fc { position:relative; z-index:1; display:flex; align-items:baseline; gap:8px; }
+  .fstep b { font-size:17px; color:var(--navy); } .fstep .lab { font-size:12px; color:#667; flex:1; }
+  .fstep .val { font-size:12px; color:#445; font-weight:600; }
+  .drop { text-align:center; font-size:11px; color:#a66; padding:1px 0 3px; }
+  #toast { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:var(--navy); color:#fff; padding:10px 18px; border-radius:999px; font-size:13px; display:none; z-index:20; }
+  dialog { border:0; border-radius:14px; padding:18px; width:min(94vw,480px); max-height:88vh; }
+  dialog::backdrop { background:rgba(15,36,64,.5); }
+
+/* ===================== KSK DESKTOP SHELL (added 2026-08-06) ===================== */
+:root{ --ksk-sbw:238px; }
+#ksk-hamb{ display:none; }
+@media(min-width:901px){ html{ background:linear-gradient(to right,#0d2a47 var(--ksk-sbw), #f4f6f9 var(--ksk-sbw)) fixed; } } /* ksk-antiflash */
+.ksk-sb{ position:fixed; top:0; left:0; bottom:0; width:var(--ksk-sbw);
+  background:linear-gradient(180deg,#12395f,#0d2a47); color:#cdd9e6;
+  display:flex; flex-direction:column; z-index:200;
+  font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif; }
+.ksk-sb .bnd{ padding:15px 18px; display:flex; align-items:baseline; gap:9px; border-bottom:1px solid rgba(255,255,255,.08); }
+.ksk-sb .bnd .lg{ background:#c9a227; color:#0d2a47; font-weight:800; font-size:15px; padding:4px 8px; border-radius:3px; letter-spacing:.5px; }
+.ksk-sb .bnd .tx{ font-size:10px; letter-spacing:2px; color:#8ba0b6; text-transform:uppercase; }
+.ksk-sb .nv{ display:flex; flex-direction:column; padding:10px 12px; gap:2px; background:transparent; position:static; top:auto; overflow:visible; border:0; box-shadow:none; }
+.ksk-sb .nv-a{ display:flex; align-items:center; gap:11px; padding:10px 12px; border-radius:8px;
+  color:#cdd9e6; font-size:14px; font-weight:600; text-decoration:none; white-space:nowrap; }
+.ksk-sb .nv-a:hover{ background:rgba(255,255,255,.07); color:#fff; }
+.ksk-sb .nv-a.on{ background:rgba(201,162,39,.18); color:#fff; box-shadow:inset 3px 0 0 #c9a227; }
+.ksk-sb .nv-a .ic{ width:18px; text-align:center; opacity:.9; font-size:15px; }
+.ksk-sb .foot{ margin-top:auto; padding:12px 16px; font-size:10.5px; line-height:1.4; color:#7f93a8; border-top:1px solid rgba(255,255,255,.08); }
+@media(min-width:901px){
+  body{ padding-left:var(--ksk-sbw); }
+  header{ padding-left:22px !important; }
+  main{ max-width:1500px !important; margin:0 auto !important; padding:20px 30px !important; }
+  main .t-title{ font-size:15px; }
+  .kpi{ grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) !important; }
+  .kpi b{ font-size:24px !important; }
+  #dlist,#rlist,#reglist,#enqlist,#qtnlist,#clist,#ilist{
+     display:grid; grid-template-columns:repeat(auto-fill,minmax(360px,1fr)); gap:12px; align-items:start; }
+  #dlist>p,#rlist>p,#reglist>p,#enqlist>p,#qtnlist>p,#clist>p,#ilist>p{ grid-column:1 / -1; }
+  main table{ font-size:13.5px; }
+}
+@media(max-width:900px){
+  .ksk-sb{ transform:translateX(-100%); transition:transform .25s; width:252px; }
+  body.ksk-nav-open .ksk-sb{ transform:none; }
+  #ksk-hamb{ display:flex; position:fixed; top:9px; left:9px; z-index:201; width:38px; height:38px;
+    align-items:center; justify-content:center; background:#0d2a47; color:#fff; border:0; border-radius:8px; font-size:18px; cursor:pointer; }
+  header{ padding-left:56px !important; }
+}
+</style>
+</head>
+<body>
+<button id="ksk-hamb" onclick="document.body.classList.toggle('ksk-nav-open')">☰</button>
+<aside class="ksk-sb">
+  <div class="bnd"><span class="lg">KSK</span><span class="tx">ERP 1.0</span></div>
+  <nav class="nv">
+    <a class="nv-a" href="./index.html"><span class="ic">▤</span><span>Dashboard</span></a>
+    <a class="nv-a" href="./orders.html"><span class="ic">▦</span><span>Orders</span></a>
+    <a class="nv-a" href="./sales.html"><span class="ic">₹</span><span>Sales</span></a>
+    <a class="nv-a" href="./production.html"><span class="ic">⚙</span><span>Production</span></a>
+    <a class="nv-a" href="./masters.html"><span class="ic">☰</span><span>Masters</span></a>
+    <a class="nv-a" href="./kartavya.html"><span class="ic">✓</span><span>Task List</span></a>
+    <a class="nv-a" href="./ddr.html"><span class="ic">▤</span><span>Daily Report</span></a>
+  </nav>
+  <div class="foot">KSK Engineering Industries Pvt. Ltd.</div>
+</aside>
+
+<header>
+  <a href="./index.html">←</a>
+  <h1>Tender Market Map <small>IREPS tabulations · competitors · rates · Director only</small></h1>
+  <div class="chip" id="who"></div>
+</header>
+<style>
+  .mm-lede { font-size:13.5px; color:#2a3a52; line-height:1.55; }
+  .mm-lede b { color:var(--navy); }
+  .mm-sel { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  .mm-sel label { margin-top:0; min-width:200px; flex:1; max-width:340px; }
+  .mm-kpi { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin-bottom:10px; }
+  .mm-kpi div { background:#fff; border-radius:10px; padding:12px; box-shadow:0 1px 3px rgba(15,36,64,.07); }
+  .mm-kpi span { font-size:11px; color:#788; display:block; }
+  .mm-kpi b { font-size:22px; color:var(--navy); display:block; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .mm-kpi small { font-size:11px; color:#889; }
+  .mm-two { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:10px; }
+  .mm-chart { position:relative; width:100%; min-height:220px; }
+  .mm-chart svg { display:block; width:100%; overflow:visible; }
+  .mm-chart .ax text { fill:#778; font-size:11px; } .mm-chart .ax path, .mm-chart .ax line { stroke:#c9d1dc; }
+  .mm-chart .gd line { stroke:#eef1f5; } .mm-chart .gd path { display:none; }
+  .mm-tip { position:absolute; pointer-events:none; background:#fff; border:1px solid #d8dee8; box-shadow:0 4px 14px rgba(15,36,64,.15); border-radius:8px; padding:7px 9px; font-size:11.5px; white-space:nowrap; z-index:3; }
+  .mm-leg { display:flex; gap:14px; font-size:11.5px; color:#667; margin:4px 0 6px; flex-wrap:wrap; }
+  .mm-leg i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .mm-tw { overflow-x:auto; }
+  .mm-tw td, .mm-tw th { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .mm-tw td.w { white-space:normal; min-width:170px; }
+  .good { color:var(--ok); font-weight:600; } .badc { color:var(--bad); } .mut { color:#99a; }
+  details.mm-notes summary { cursor:pointer; font-size:12px; color:#667; }
+  details.mm-notes li { font-size:12px; color:#667; line-height:1.5; margin:4px 0 0 16px; }
+</style>
+<main id="main">
+  <div class="card"><p class="mm-lede" id="lede">Loading…</p><p class="muted" id="fresh" style="margin-top:6px"></p></div>
+
+  <h2>All products</h2>
+  <div class="card mm-tw"><table>
+    <thead><tr><th>Product</th><th class="n">Items</th><th class="n">KSK bid</th><th class="n">KSK L1</th><th class="n">Win rate</th><th class="n">Median gap to L1</th><th class="n">Avg bidders</th><th>From</th><th>To</th></tr></thead>
+    <tbody id="t-sum"></tbody></table>
+    <p class="muted" style="margin-top:8px">Item = one drawing in one tender. Win rate = items where KSK was L1 ÷ items KSK bid on. Gap = KSK's final rate above L1's, on items KSK did not win.</p>
+  </div>
+
+  <div class="mm-sel card">
+    <label>Product
+      <select id="s-prod">
+        <option value="FISH_PLATE">Fish plate</option><option value="SWITCH">Switches</option><option value="ISEJ">ISEJ</option>
+        <option value="GIRJ">GIRJ</option><option value="METAL_LINER">Metal liner</option><option value="OTHER">Other items (ZTLF, TWSEJ, ERC, angles…)</option>
+      </select></label>
+  </div>
+
+  <div class="mm-kpi" id="kpi"></div>
+
+  <div class="mm-two">
+    <div class="card"><h2 style="margin-top:0">KSK L1 wins by year</h2><p class="muted">Grey: items KSK bid on · Navy: items won as L1</p><div class="mm-chart" id="c-win"></div></div>
+    <div class="card"><h2 style="margin-top:0">Gap to L1 by year</h2><p class="muted">Median % above the L1 final rate, on items KSK did not win</p><div class="mm-chart" id="c-gap"></div></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Rate history by drawing</h2>
+    <div class="mm-sel"><label>Drawing<select id="s-drg"></select></label></div>
+    <p class="muted" style="margin-top:6px">Median final rate per unit (basic + freight + GST, as IREPS ranks) by quarter of closing. A drawing can be tendered per piece, set or MT, so check odd jumps in the tender list below.</p>
+    <div class="mm-leg"><span><i style="background:#c9a227"></i>L1 rate</span><span><i style="background:#0f2440"></i>KSK rate</span></div>
+    <div class="mm-chart" id="c-rate"></div>
+  </div>
+
+  <h2>Who wins</h2>
+  <div class="card mm-tw"><table>
+    <thead><tr><th>Firm</th><th>City</th><th class="n">L1 items</th><th class="n">Items bid</th><th class="n">Lines vs KSK</th><th class="n">Beat KSK</th><th class="n">Their rate vs KSK</th></tr></thead>
+    <tbody id="t-comp"></tbody></table>
+    <p class="muted" style="margin-top:8px">Top 20 firms with 3+ items in this product. "Beat KSK" = consignee lines where both bid and the firm was cheaper. Red = typically cheaper than KSK.</p>
+  </div>
+
+  <h2>Latest tenders</h2>
+  <div class="card mm-tw"><table>
+    <thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing</th><th>KSK rank</th><th>L1 firm</th><th class="n">L1 rate</th><th class="n">KSK rate</th><th class="n">Gap</th></tr></thead>
+    <tbody id="t-rec"></tbody></table>
+    <div class="row" style="margin-top:8px"><button class="a" id="more">Show 30 more</button><span class="muted" id="rec-count"></span></div>
+  </div>
+
+  <details class="mm-notes card"><summary>How these numbers are worked out</summary><ul>
+    <li>Source: 616 IREPS tabulation PDFs from the Drive tender archive (2022 to mid-2026, duplicates removed) and 59 emailed CS (June to December 2026). Every bid's final rate was recomputed from basic, discount, packing, freight, forwarding and GST and checked against the IREPS figure; 12 tenders that did not fully reconcile are flagged for review.</li>
+    <li>Opening-round tabulation (CS) only. Reverse auctions, negotiations and counter-offers are not included, so an L2 later counter-offered the L1 rate shows as a loss.</li>
+    <li>Gap compares final rates for the same item and consignee; where KSK bid on several consignees, the best gap is used.</li>
+    <li>Only the Director can open this page; the database refuses the data to everyone else.</li>
+  </ul></details>
+</main>
+<div id="toast"></div>
+
+<script>
+const sb = supabase.createClient("https://xpacvqbmpvcwhcimieaq.supabase.co",
+"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhwYWN2cWJtcHZjd2hjaW1pZWFxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NTczNzEsImV4cCI6MjA5OTMzMzM3MX0.88Q1E70WK8kO6osdre4a9yHmTPdAuRYau_ihxD5fl0c"); // public by design; RLS is the guard
+const $ = s => document.querySelector(s);
+const LABEL = { FISH_PLATE:'Fish plate', SWITCH:'Switches', ISEJ:'ISEJ', GIRJ:'GIRJ', METAL_LINER:'Metal liner', OTHER:'Other items' };
+const NAVY='#0f2440', GOLD='#c9a227', MUTED='#d5dce6';
+let ME=null, D=null, PROD='FISH_PLATE', DRG=null, SHOW=30;
+const esc = t => (t??'').toString().replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num = v => v==null||v==='' ? null : Number(v);
+const fi = v => v==null ? '—' : Number(v).toLocaleString('en-IN');
+const f1 = v => v==null ? '—' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:1,maximumFractionDigits:1});
+const pc = v => v==null ? '—' : f1(v)+'%';
+const fr = v => v==null ? '—' : (Number(v)>=1000 ? Number(v).toLocaleString('en-IN',{maximumFractionDigits:0}) : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}));
+const fd = d => d ? new Date(d+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'2-digit'}) : '—';
+
+function lede(){
+  const s=D.summary, bid=s.reduce((a,r)=>a+r.ksk_bid,0), l1=s.reduce((a,r)=>a+r.ksk_l1,0);
+  const main=s.filter(r=>r.category!=='OTHER');
+  const best=[...main].sort((a,b)=>(b.win_pct||0)-(a.win_pct||0))[0], wide=[...main].sort((a,b)=>(b.median_gap||0)-(a.median_gap||0))[0];
+  $('#lede').innerHTML=`KSK bid on <b>${fi(bid)}</b> tender items and was L1 on <b>${fi(l1)}</b> (<b>${pc(bid?100*l1/bid:null)}</b>). The best hit rate is in <b>${esc(LABEL[best.category])}</b> at <b>${pc(best.win_pct)}</b>; the widest gap is in <b>${esc(LABEL[wide.category])}</b>, where KSK typically sits <b>${pc(wide.median_gap)}</b> above the winning rate.`;
+  $('#fresh').textContent='Live from the ERP · loaded '+new Date(D.refreshed_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});
+}
+function sumTable(){
+  $('#t-sum').innerHTML=[...D.summary].sort((a,b)=>b.items-a.items).map(r=>`<tr>
+    <td><a href="#" data-p="${esc(r.category)}">${esc(LABEL[r.category]||r.category)}</a></td><td class="n">${fi(r.items)}</td><td class="n">${fi(r.ksk_bid)}</td><td class="n">${fi(r.ksk_l1)}</td>
+    <td class="n">${pc(r.win_pct)}</td><td class="n">${pc(r.median_gap)}</td><td class="n">${f1(r.avg_bidders)}</td><td>${fd(r.first_date)}</td><td>${fd(r.last_date)}</td></tr>`).join('');
+  document.querySelectorAll('#t-sum a[data-p]').forEach(a=>a.onclick=e=>{e.preventDefault(); PROD=a.dataset.p; $('#s-prod').value=PROD; DRG=null; SHOW=30; product(); $('#s-prod').scrollIntoView({behavior:'smooth'});});
+}
+function kpi(){
+  const r=D.summary.find(x=>x.category===PROD)||{};
+  $('#kpi').innerHTML=`
+    <div><span>Items KSK bid on</span><b>${fi(r.ksk_bid)}</b><small>of ${fi(r.items)} in the archive</small></div>
+    <div><span>KSK L1</span><b>${fi(r.ksk_l1)}</b><small>${pc(r.win_pct)} win rate</small></div>
+    <div><span>Median gap to L1 when not L1</span><b>${pc(r.median_gap)}</b><small>on final rate incl. freight &amp; GST</small></div>
+    <div><span>Average bidders per item</span><b>${f1(r.avg_bidders)}</b><small>${fd(r.first_date)} to ${fd(r.last_date)}</small></div>`;
+}
+function tipFor(el){ const t=document.createElement('div'); t.className='mm-tip'; t.hidden=true; el.appendChild(t); return t; }
+function showTip(t,el,ev,lines){ t.innerHTML=lines.map((l,i)=>i?`<div>${esc(l)}</div>`:`<b>${esc(l)}</b>`).join(''); t.hidden=false;
+  const b=el.getBoundingClientRect(); let x=ev.clientX-b.left+12; if(x+t.offsetWidth>b.width) x=Math.max(0,x-t.offsetWidth-24); t.style.left=x+'px'; t.style.top=(ev.clientY-b.top-10)+'px'; }
+function frame(el,H,m,x,y,yfmt){
+  el.innerHTML=''; const W=el.clientWidth||320;
+  const svg=d3.select(el).append('svg').attr('viewBox',`0 0 ${W} ${H}`).attr('height',H);
+  svg.append('g').attr('class','gd').attr('transform',`translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W-m.l-m.r)).tickFormat(''));
+  svg.append('g').attr('class','ax').attr('transform',`translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(yfmt));
+  return {svg,W};
+}
+function chartWin(){
+  const el=$('#c-win'), rows=D.trend.filter(r=>r.category===PROD).sort((a,b)=>a.yr-b.yr);
+  if(!rows.length){ el.innerHTML='<p class="muted">No data.</p>'; return; }
+  const H=220,m={t:16,r:8,b:24,l:34}, W0=el.clientWidth||320;
+  const x=d3.scaleBand().domain(rows.map(r=>r.yr)).range([m.l,W0-m.r]).padding(.25), y=d3.scaleLinear().domain([0,d3.max(rows,r=>r.ksk_bid)||1]).nice().range([H-m.b,m.t]);
+  const {svg}=frame(el,H,m,x,y,d3.format('d'));
+  svg.append('g').attr('class','ax').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).tickSizeOuter(0));
+  const g=svg.append('g').selectAll('g').data(rows).join('g'), tip=tipFor(el);
+  g.append('rect').attr('x',r=>x(r.yr)).attr('width',x.bandwidth()).attr('y',r=>y(r.ksk_bid)).attr('height',r=>y(0)-y(r.ksk_bid)).attr('fill',MUTED).attr('rx',3);
+  g.append('rect').attr('x',r=>x(r.yr)).attr('width',x.bandwidth()).attr('y',r=>y(r.ksk_l1)).attr('height',r=>y(0)-y(r.ksk_l1)).attr('fill',NAVY).attr('rx',3);
+  g.append('text').attr('x',r=>x(r.yr)+x.bandwidth()/2).attr('y',r=>y(r.ksk_bid)-4).attr('text-anchor','middle').attr('font-size',11).attr('fill','#556').text(r=>r.ksk_l1+'/'+r.ksk_bid);
+  g.append('rect').attr('x',r=>x(r.yr)).attr('width',x.bandwidth()).attr('y',m.t).attr('height',H-m.b-m.t).attr('fill','transparent')
+   .on('mousemove',(ev,r)=>showTip(tip,el,ev,[String(r.yr),'Bid on '+fi(r.ksk_bid)+' items','L1 on '+fi(r.ksk_l1)])).on('mouseleave',()=>tip.hidden=true);
+}
+function chartGap(){
+  const el=$('#c-gap'), rows=D.trend.filter(r=>r.category===PROD&&r.median_gap!=null).sort((a,b)=>a.yr-b.yr);
+  if(!rows.length){ el.innerHTML='<p class="muted">No data.</p>'; return; }
+  const H=220,m={t:18,r:16,b:24,l:40}, W0=el.clientWidth||320;
+  const x=d3.scalePoint().domain(rows.map(r=>r.yr)).range([m.l,W0-m.r]).padding(.4), y=d3.scaleLinear().domain([0,(d3.max(rows,r=>r.median_gap)||10)*1.15]).nice().range([H-m.b,m.t]);
+  const {svg}=frame(el,H,m,x,y,v=>v+'%');
+  svg.append('g').attr('class','ax').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).tickSizeOuter(0));
+  svg.append('path').datum(rows).attr('fill','none').attr('stroke',NAVY).attr('stroke-width',2).attr('d',d3.line().x(r=>x(r.yr)).y(r=>y(r.median_gap)));
+  const p=svg.append('g').selectAll('g').data(rows).join('g'), tip=tipFor(el);
+  p.append('circle').attr('cx',r=>x(r.yr)).attr('cy',r=>y(r.median_gap)).attr('r',4).attr('fill',NAVY);
+  p.append('text').attr('x',r=>x(r.yr)).attr('y',r=>y(r.median_gap)-8).attr('text-anchor','middle').attr('font-size',11).attr('fill','#556').text(r=>f1(r.median_gap)+'%');
+  p.append('circle').attr('cx',r=>x(r.yr)).attr('cy',r=>y(r.median_gap)).attr('r',14).attr('fill','transparent')
+   .on('mousemove',(ev,r)=>showTip(tip,el,ev,[String(r.yr),'Median gap '+f1(r.median_gap)+'% above L1','over '+fi(r.ksk_bid-r.ksk_l1)+' items not won'])).on('mouseleave',()=>tip.hidden=true);
+}
+function drawingList(){
+  const m=new Map(); D.rates.filter(r=>r.category===PROD&&r.drawing_no).forEach(r=>m.set(r.drawing_no,(m.get(r.drawing_no)||0)+r.items));
+  return [...m.entries()].sort((a,b)=>b[1]-a[1]).map(e=>e[0]);
+}
+function chartRate(){
+  const list=drawingList(); if(!DRG||!list.includes(DRG)) DRG=list[0]||null;
+  $('#s-drg').innerHTML=list.map(d=>`<option ${d===DRG?'selected':''}>${esc(d)}</option>`).join('');
+  const el=$('#c-rate'), rows=D.rates.filter(r=>r.category===PROD&&r.drawing_no===DRG).sort((a,b)=>a.period<b.period?-1:1);
+  if(!rows.length){ el.innerHTML='<p class="muted">No drawing-level rates for this product.</p>'; return; }
+  const H=260,m={t:14,r:16,b:30,l:58}, W0=el.clientWidth||320;
+  const x=d3.scalePoint().domain(rows.map(r=>r.period)).range([m.l,W0-m.r]).padding(.3);
+  const vals=rows.flatMap(r=>[r.l1_tur,r.ksk_tur]).filter(v=>v!=null);
+  const y=d3.scaleLinear().domain([0,d3.max(vals)*1.1]).nice().range([H-m.b,m.t]);
+  const {svg}=frame(el,H,m,x,y,d3.format('~s'));
+  const every=Math.max(1,Math.ceil(rows.length/Math.max(2,Math.floor((W0-m.l)/64))));
+  svg.append('g').attr('class','ax').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).tickSizeOuter(0).tickValues(rows.map(r=>r.period).filter((_,i)=>i%every===0)));
+  [['l1_tur',GOLD],['ksk_tur',NAVY]].forEach(([k,c])=>{ const pts=rows.filter(r=>r[k]!=null);
+    svg.append('path').datum(pts).attr('fill','none').attr('stroke',c).attr('stroke-width',2).attr('d',d3.line().x(r=>x(r.period)).y(r=>y(r[k])));
+    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx',r=>x(r.period)).attr('cy',r=>y(r[k])).attr('r',3.5).attr('fill',c); });
+  const tip=tipFor(el), w=Math.max(16,x.step());
+  svg.append('g').selectAll('rect').data(rows).join('rect').attr('x',r=>x(r.period)-w/2).attr('width',w).attr('y',m.t).attr('height',H-m.b-m.t).attr('fill','transparent')
+    .on('mousemove',(ev,r)=>showTip(tip,el,ev,[DRG+' · '+r.period,'L1 rate '+fr(r.l1_tur),'KSK rate '+(r.ksk_tur==null?'did not bid':fr(r.ksk_tur)),fi(r.items)+' item(s)'])).on('mouseleave',()=>tip.hidden=true);
+}
+function compTable(){
+  const rows=D.competitors.filter(r=>r.category===PROD).sort((a,b)=>b.l1_items-a.l1_items||b.items_bid-a.items_bid).slice(0,20);
+  $('#t-comp').innerHTML=rows.map(r=>{ const v=r.median_vs_ksk_pct;
+    return `<tr><td class="w">${esc(r.firm)}</td><td>${esc(r.city||'—')}</td><td class="n">${fi(r.l1_items)}</td><td class="n">${fi(r.items_bid)}</td><td class="n">${fi(r.vs_ksk)}</td><td class="n">${fi(r.beat_ksk)}</td>
+      <td class="n ${v==null?'':(v<0?'badc':'good')}">${v==null?'—':(v>0?'+':'')+f1(v)+'%'}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No competitors with 3+ items.</td></tr>';
+}
+function recTable(){
+  const all=D.recent.filter(r=>r.category===PROD), rows=all.slice(0,SHOW);
+  $('#t-rec').innerHTML=rows.map(r=>{ const g=r.ksk_gap_pct;
+    return `<tr><td>${fd(r.closing)}</td><td>${esc(r.railway||'—')}</td><td>${esc(r.tender_no)}</td><td>${esc(r.drawing_no||'—')}</td>
+      <td class="${r.ksk_rank==='L1'?'good':(r.ksk_rank?'':'mut')}">${esc(r.ksk_rank||'did not bid')}</td><td class="w">${esc(r.l1_firm||'—')}</td>
+      <td class="n">${fr(r.l1_tur)}</td><td class="n">${r.ksk_tur==null?'—':fr(r.ksk_tur)}</td><td class="n ${g===0?'good':''}">${g==null?'—':(g===0?'L1':'+'+f1(g)+'%')}</td></tr>`; }).join('');
+  $('#rec-count').textContent=`Showing ${Math.min(SHOW,all.length)} of ${all.length}`;
+  $('#more').hidden = SHOW>=all.length;
+}
+function product(){ kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); }
+
+function typed(){
+  const N=(arr,keys)=>arr.forEach(r=>keys.forEach(k=>r[k]=num(r[k])));
+  N(D.summary,['items','ksk_bid','ksk_l1','win_pct','median_gap','avg_bidders']); N(D.trend,['yr','ksk_bid','ksk_l1','median_gap']);
+  N(D.competitors,['items_bid','l1_items','vs_ksk','beat_ksk','median_vs_ksk_pct']); N(D.rates,['items','l1_tur','ksk_tur']); N(D.recent,['l1_tur','ksk_tur','ksk_gap_pct']);
+}
+$('#s-prod').onchange=e=>{ PROD=e.target.value; DRG=null; SHOW=30; product(); };
+$('#s-drg').onchange=e=>{ DRG=e.target.value; chartRate(); };
+$('#more').onclick=()=>{ SHOW+=30; recTable(); };
+let rz; window.addEventListener('resize',()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(D){ chartWin(); chartGap(); chartRate(); } },200); });
+
+(async ()=>{
+  const {data:{session}} = await sb.auth.getSession();
+  if(!session){ location.href='./index.html'; return; }
+  const {data,error} = await sb.rpc('my_profile');
+  if(error || !data?.length){ location.href='./index.html'; return; }
+  ME=data[0]; $('#who').textContent = ME.full_name.split(' ')[0]+' · '+ME.role;
+  if(ME.role!=='DIRECTOR'){ $('#main').innerHTML='<div class="card"><p class="mm-lede">This page is for the Director only.</p></div>'; return; }
+  const r = await sb.rpc('tnd_market_map');
+  if(r.error){ $('#lede').textContent='Could not load the market map: '+r.error.message; return; }
+  D=r.data; typed(); lede(); sumTable(); product();
+})();
+</script>
+<script>
+/* KSK access-aware sidebar: rebuild the module menu from my_modules() so that
+   module names, order and per-person visibility all follow the database grid.
+   Fails safe: on any error the existing static menu is left untouched. */
+(function(){
+  var HREF={sales:'sales.html',orders:'orders.html',production:'production.html',kartavya:'kartavya.html',ddr:'ddr.html',market:'market.html',masters:'masters.html'};
+  var ICON={sales:'₹',orders:'▦',production:'⚙',kartavya:'✓',ddr:'▤',market:'◎',masters:'☰'};
+  async function render(){
+    var nav=document.querySelector('.ksk-sb .nv'); if(!nav) return;
+    var mods; try{ var r=await sb.rpc('my_modules'); mods=r&&r.data; }catch(e){ return; }
+    if(!mods) return;
+    var here=(location.pathname.split('/').pop()||'index.html');
+    var h='<a class="nv-a'+(here==='index.html'?' on':'')+'" href="./index.html"><span class="ic">▤</span><span>Dashboard</span></a>';
+    mods.forEach(function(m){ var href=HREF[m.key]||(m.key+'.html'); h+='<a class="nv-a'+(href===here?' on':'')+'" href="./'+href+'"><span class="ic">'+(ICON[m.key]||'▤')+'</span><span>'+m.label+'</span></a>'; });
+    nav.innerHTML=h;
+  }
+  function boot(){ if(typeof sb==='undefined'){ setTimeout(boot,300); return; } try{ sb.auth.onAuthStateChange(function(_e,s){ if(s) render(); }); }catch(e){} render(); }
+  boot();
+})();
+</script>
+</body>
+</html>
