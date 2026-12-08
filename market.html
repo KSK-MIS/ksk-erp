@@ -184,6 +184,20 @@
     <div class="mm-chart" id="c-rate"></div>
   </div>
 
+  <h2>Rates per kg <span class="muted" id="kg-sub"></span></h2>
+  <div class="card mm-tw">
+    <p class="muted" style="margin:0 0 8px">₹ per kg excluding GST: basic less discount, plus packing, freight and forwarding, divided by the weight of the tender's unit. Difference = KSK ₹/kg − L1 ₹/kg (0 when KSK was L1).</p>
+    <table><thead><tr><th>Drawing</th><th class="n">kg / unit</th><th class="n">Items</th><th class="n">L1 ₹/kg (median)</th><th class="n">KSK ₹/kg (median)</th><th class="n">Avg difference ₹/kg</th><th class="n">Last 12 months</th></tr></thead>
+    <tbody id="t-kgd"></tbody></table>
+  </div>
+  <div class="card mm-tw">
+    <div class="row" style="justify-content:space-between;margin-bottom:6px"><b>Each tender</b><label class="muted"><input type="checkbox" id="kg-flag"> include rows that need checking</label></div>
+    <table><thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing</th><th>Unit → weight basis</th><th>KSK rank</th><th>L1 firm</th><th class="n">L1 ₹/kg</th><th class="n">KSK ₹/kg</th><th class="n">Diff ₹/kg</th></tr></thead>
+    <tbody id="t-kg"></tbody></table>
+    <div class="row" style="margin-top:8px"><button class="a" id="kg-more">Show 40 more</button><span class="muted" id="kg-count"></span></div>
+    <p class="muted" style="margin-top:8px">Weights come from the cost sheets (fish plate, metal liner, switches, ISEJ, glued joint). Fish plate set = 2 plates, plus bolts, nuts and washers only when the tender description includes them; liners quoted per pair or set use both liners; switches, ISEJ and GIRJ use total weight including rails. Where the tender's unit gives an impossible ₹/kg for a fish plate, the other unit (plate ↔ set) is used and marked "unit inferred". Drawings with no weight on file are left out.</p>
+  </div>
+
   <h2>Who wins</h2>
   <div class="card mm-tw"><table>
     <thead><tr><th>Firm</th><th>City</th><th class="n">L1 items</th><th class="n">Items bid</th><th class="n">Lines vs KSK</th><th class="n">Beat KSK</th><th class="n">Their rate vs KSK</th></tr></thead>
@@ -335,7 +349,34 @@ async function load(){
   D=r.data; if(D.railways) RLYS=D.railways.map(x=>({...x, items:num(x.items)}));
   typed(); lede(); sumTable(); rlyOptions(); product();
 }
-function product(){ kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); }
+let KG=null, KGKEY=null, KGSHOW=40;
+async function loadKg(){
+  const key=PROD+'|'+(RLY||''); if(KGKEY===key && KG){ kgRender(); return; }
+  $('#t-kgd').innerHTML='<tr><td colspan="7" class="muted">Loading…</td></tr>'; $('#t-kg').innerHTML='';
+  const r=await sb.rpc('tnd_rate_per_kg',{p_category:PROD,p_railway:RLY});
+  if(r.error){ $('#t-kgd').innerHTML=`<tr><td colspan="7" class="muted">Could not load: ${esc(r.error.message)}</td></tr>`; return; }
+  KG=r.data; KGKEY=key; KGSHOW=40; kgRender();
+}
+const sd = v => v==null ? '—' : (v>0?'+':'')+f1(v);
+function kgRender(){
+  const bd=(KG.by_drawing||[]).filter(x=>x.cat===PROD);
+  $('#kg-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
+  $('#t-kgd').innerHTML=bd.map(x=>`<tr><td>${esc(x.drg)}</td><td class="n">${fr(x.kg)}</td><td class="n">${fi(x.n)}</td><td class="n">${fr(x.l1kg)}</td><td class="n">${fr(x.kskkg)}</td>
+    <td class="n ${num(x.d)>0?'badc':'good'}">${sd(num(x.d))}</td><td class="n ${num(x.last12_d)>0?'badc':'good'}">${sd(num(x.last12_d))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No drawings with a weight on file for this product yet.</td></tr>';
+  const inc=$('#kg-flag').checked;
+  const all=(KG.rows||[]).filter(x=>x.flag!=='no weight' && (inc || !x.flag)), rows=all.slice(0,KGSHOW);
+  $('#t-kg').innerHTML=rows.map(x=>{ const d=num(x.d);
+    return `<tr${x.flag?' style="opacity:.6"':''}><td>${fd((x.dt||'').slice(0,10))}</td><td>${esc(x.rly||'—')}</td><td>${esc(x.tn)}</td><td>${esc(x.drg||'—')}</td>
+      <td title="${esc(x.desc||'')}">${esc(x.uom||'?')} → ${esc(x.basis)} (${fr(x.kg)} kg)${x.flag?' · <b>'+esc(x.flag)+'</b>':''}</td>
+      <td class="${x.kr==='L1'?'good':(x.kr?'':'mut')}">${esc(x.kr||'did not bid')}</td><td class="w">${esc(x.l1f||'—')}</td>
+      <td class="n">${fr(x.l1kg)}</td><td class="n">${x.kskkg==null?'—':fr(x.kskkg)}</td>
+      <td class="n ${d==null?'':(d>0?'badc':'good')}">${d==null?'—':(d===0?'L1':sd(d))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">No tenders.</td></tr>';
+  $('#kg-count').textContent=`Showing ${Math.min(KGSHOW,all.length)} of ${all.length}`;
+  $('#kg-more').hidden = KGSHOW>=all.length;
+}
+$('#kg-flag').onchange=()=>{ KGSHOW=40; kgRender(); };
+$('#kg-more').onclick=()=>{ KGSHOW+=40; kgRender(); };
+function product(){ kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); }
 
 function typed(){
   const N=(arr,keys)=>arr.forEach(r=>keys.forEach(k=>r[k]=num(r[k])));
@@ -343,7 +384,7 @@ function typed(){
   N(D.competitors,['items_bid','l1_items','vs_ksk','beat_ksk','median_vs_ksk_pct']); N(D.rates,['items','l1_tur','ksk_tur']); N(D.recent,['l1_tur','ksk_tur','ksk_gap_pct']);
 }
 $('#s-prod').onchange=e=>{ PROD=e.target.value; DRG=null; SHOW=30; rlyOptions(); product(); };
-$('#s-rly').onchange=e=>{ RLY=e.target.value||null; DRG=null; SHOW=30; load(); };
+$('#s-rly').onchange=e=>{ RLY=e.target.value||null; DRG=null; SHOW=30; KGKEY=null; load(); };
 $('#s-drg').onchange=e=>{ DRG=e.target.value; chartRate(); };
 $('#more').onclick=()=>{ SHOW+=30; recTable(); };
 let rz; window.addEventListener('resize',()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(D){ chartWin(); chartGap(); chartRate(); } },200); });
