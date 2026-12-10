@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- ============================================================
      KSK ERP 1.0 — Module 4: PRODUCTION (Mill output & material receipts)
-     Tabs: Daily · Products · Receipts · Suppliers
+     Tabs: Daily · Rolling Plan · Products · Receipts · Suppliers
      Deploys on: GitHub Pages beside index.html. Upload whole, never edit.
 
      Deliberate design note: production is NOT linked to a PO line.
@@ -122,6 +122,14 @@ table.dtbl .sarr{ color:#c9a227; font-size:10px; }
 table.dtbl td .s2{ display:block; color:#889; font-size:11px; font-weight:400; margin-top:1px; white-space:normal; }
 table.dtbl td.wrap{ white-space:normal; min-width:200px; }
 table.dtbl td b{ color:#182b45; }
+/* rolling plan */
+.rp-neg{ color:#b02a37 !important; font-weight:600; }
+table.rp-t tfoot td, .rpe tfoot td{ padding:9px 12px; background:#f4f6f9; border-top:2px solid #d6dee8; }
+.rpe table.dtbl td{ padding:5px 6px; }
+.rpe input, .rpe select{ margin:0; padding:7px 8px; font-size:13px; border-radius:6px; }
+.rpe table.dtbl th{ padding:9px 8px; }
+button.a:disabled{ opacity:.5; cursor:default; }
+@media(max-width:600px){ .rpe input, .rpe select{ font-size:16px; } }
 </style>
 </head>
 <body>
@@ -196,9 +204,9 @@ function kskTable(id,cols,rows,opts){
   return `<div class="tblwrap"><table class="dtbl" id="${id}"><thead><tr>${head}</tr></thead><tbody></tbody></table></div>`;
 }
 
-const TABS=[['daily','Daily'],['prod','Products'],['fab','Fabrication'],['sup','Suppliers']];
+const TABS=[['daily','Daily'],['roll','Rolling Plan'],['prod','Products'],['fab','Fabrication'],['sup','Suppliers']];
 function drawNav(){ $('#nav').innerHTML = TABS.map(([id,l])=>`<button class="${TAB===id?'on':''}" onclick="go('${id}')">${l}</button>`).join(''); }
-function go(t){ TAB=t; drawNav(); render[t](); }
+function go(t){ if(TAB==='roll'&&!rpLeave()) return; TAB=t; drawNav(); render[t](); }
 const render={};
 
 // ================= DAILY =================
@@ -491,6 +499,216 @@ render.fab = async () => {
     ` + kskTable('t-fab', cols, rows, {sortCol:0, sortDir:-1});
 };
 
+// ================= ROLLING PLAN (weekly) + PLANNED vs ACTUAL =================
+/* The Director gives the plan; the actuals are never typed here. They are read
+   from the mill log (Daily tab). A day with no log entry is "not recorded" and
+   is left out of both sides of the comparison - it is never counted as zero. */
+let RPW=null, RP=null, RPL=[], RPE=null, RPO=null;
+const rpAdd=(d,n)=>{ const x=new Date(d+'T00:00:00Z'); x.setUTCDate(x.getUTCDate()+n); return x.toISOString().slice(0,10); };
+const rpMon=d=>{ const k=new Date(d+'T00:00:00Z').getUTCDay(); return rpAdd(d,-((k+6)%7)); };
+const rpToday=()=>new Date(Date.now()+19800000).toISOString().slice(0,10); // IST
+const rpDow=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-IN',{weekday:'long',timeZone:'UTC'});
+const rn=v=>v==null||isNaN(v)?'—':Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:3});
+const rsum=(a,f)=>Math.round(a.reduce((s,r)=>s+(Number(f(r))||0),0)*1000)/1000;
+const rsign=v=>v==null?'—':(v>0?'+':'')+rn(v);
+const rpDays=w=>[0,1,2,3,4,5,6].map(i=>rpAdd(w,i));
+const rpFin=r=>Math.round((Number(r.rm_mt)||0)*(Number(r.yield_pct)||0)*10)/1000;
+
+/* Sections are matched by drawing number, or by name when there is none. */
+function rpTok(s){ s=(s||'').toUpperCase(); const t=new Set();
+  for(const m of s.matchAll(/\bT\s*-?\s*0*(\d{2,5})/g)) t.add(m[1]);
+  if(t.size) for(const m of s.matchAll(/[\/&,]\s*(?:T\s*-?\s*)?0*(\d{3,5})\b/g)) t.add(m[1]);
+  return [...t].sort(); }
+const rpName=s=>(s||'').toUpperCase().replace(/\bBARS?\b/g,'').replace(/[^A-Z0-9]+/g,' ').trim();
+const rpKey=s=>{ const t=rpTok(s); return t.length?t.join('/'):rpName(s); };
+function rpMatch(a,b){ const x=rpTok(a),y=rpTok(b);
+  if(x.length||y.length) return x.some(k=>y.includes(k));
+  const p=rpName(a),q=rpName(b); return !!p&&!!q&&(p.includes(q)||q.includes(p)); }
+const rpWhat=a=>[a.product_name,a.drawing_no].filter(Boolean).join(' ');
+
+function rpPva(P){
+  const act={}; P.actuals.forEach(a=>act[a.prod_date]=a);
+  const days=rpDays(P.week_start).map(d=>{
+    const rows=P.rows.filter(r=>r.plan_date===d), a=act[d], plan=rsum(rows,r=>r.finished_mt), got=a?Number(a.qty_mt)||0:null;
+    let st,cls;
+    if(!a){ if(d<P.today){st='Not recorded';cls='UNKNOWN';} else if(d===P.today){st='Today';cls='WEEKLY_OFF';}
+            else {st=plan?'Upcoming':(new Date(d+'T00:00:00Z').getUTCDay()===2?'Weekly off':'No plan');cls='WEEKLY_OFF';} }
+    else if(plan&&got){ const ok=rows.some(r=>rpMatch(r.section,rpWhat(a)));
+            st=!ok?'Different section':got>=plan*0.95?'As planned':'Short'; cls=st==='As planned'?'PRODUCTION':'UNKNOWN'; }
+    else if(plan){ st='Not rolled · '+LABEL[a.status]; cls='LAY_OFF'; }
+    else if(got){ st='Unplanned'; cls='UNKNOWN'; }
+    else { st=LABEL[a.status]; cls='WEEKLY_OFF'; }
+    return {d,rows,a,plan,got,st,cls};
+  });
+  const rec=days.filter(x=>x.a), groups=[];
+  P.rows.forEach(r=>{ const k=rpKey(r.section); let g=groups.find(x=>x.k===k);
+    if(!g) groups.push(g={k,name:r.section,plan:0,todate:0,act:0,dates:[]});
+    g.plan+=Number(r.finished_mt); if(act[r.plan_date]) g.todate+=Number(r.finished_mt); g.dates.push(r.plan_date); });
+  P.actuals.filter(a=>Number(a.qty_mt)>0).forEach(a=>{
+    const w=rpWhat(a), c=groups.filter(g=>!g.un&&rpMatch(g.name,w));
+    let g=c.find(x=>x.dates.includes(a.prod_date))||c.find(x=>x.k===rpKey(a.drawing_no||a.product_name))||c[0];
+    if(!g){ const nm=a.product_name||a.drawing_no||'Not stated'; g=groups.find(x=>x.un&&x.name===nm); if(!g) groups.push(g={un:true,name:nm,plan:0,todate:0,act:0,dates:[]}); }
+    g.act+=Number(a.qty_mt); });
+  const week=rsum(P.rows,r=>r.finished_mt), todate=rsum(rec,x=>x.plan), actual=rsum(rec,x=>x.got);
+  return {days,groups,week,todate,actual,missing:days.filter(x=>!x.a&&x.d<P.today).map(x=>x.d),pct:todate?100*actual/todate:null};
+}
+function rpBillets(rows,bil){
+  const m={}; (bil||[]).forEach(b=>m[b.key]=b); const o=[];
+  rows.forEach(r=>{ const key=[r.grade,r.billet_size].map(x=>(x||'').trim()).filter(Boolean).join(' · ')||'Not stated';
+    let g=o.find(x=>x.key===key); if(!g) o.push(g={key,need:0,stock:m[key]?.stock??'',inward:m[key]?.inward??''}); g.need+=Number(r.rm_mt)||0; });
+  o.forEach(g=>{ g.need=Math.round(g.need*1000)/1000; g.bal=g.stock===''||g.stock==null?null:Number(g.stock)+(Number(g.inward)||0)-g.need; });
+  return o;
+}
+
+render.roll = async () => {
+  $('#main').innerHTML='<p class="muted" style="padding:30px;text-align:center">Loading…</p>';
+  RPW=RPW||rpMon(rpToday());
+  try{ [RP,RPL]=await Promise.all([rpc('rolling_plan_get',{p_week:RPW}),rpc('rolling_plan_list',{})]); }
+  catch(e){ $('#main').innerHTML=`<div class="card"><div class="t-title">Could not load the rolling plan</div><div class="t-sub">${esc(e.message)}</div></div>`; return; }
+  if(TAB==='roll') rpDraw();
+};
+function rpLeave(){ if(RPE&&RPE.dirty&&!confirm('Leave without saving this plan?')) return false; RPE=null; return true; }
+function rpGo(w){ if(!rpLeave()) return; RPW=w; render.roll(); }
+window.addEventListener('beforeunload',e=>{ if(RPE&&RPE.dirty){ e.preventDefault(); e.returnValue=''; } });
+
+const rpBar=btns=>`<div class="card row rp-bar">
+  <button class="a" onclick="rpGo('${rpAdd(RPW,-7)}')" aria-label="Previous week">‹</button>
+  <div><div class="t-title">${fmt(RPW)} to ${fmt(rpAdd(RPW,6))}</div><div class="t-sub">Monday to Sunday${RPW===rpMon(rpToday())?' · this week':''}</div></div>
+  <button class="a" onclick="rpGo('${rpAdd(RPW,7)}')" aria-label="Next week">›</button>
+  ${RPW!==rpMon(rpToday())?`<button class="a" onclick="rpGo('${rpMon(rpToday())}')">This week</button>`:''}
+  <span class="grow"></span>${btns}</div>`;
+
+function rpPvaHtml(v,P){
+  return `<div class="tblwrap"><table class="dtbl rp-t"><thead><tr><th>Date</th><th>Planned</th><th class="n">Plan MT</th><th>Actually rolled</th><th class="n">Actual MT</th><th class="n">Variance</th><th>Result</th></tr></thead><tbody>
+  ${v.days.map(x=>`<tr><td>${fmt(x.d)}<span class="s2">${rpDow(x.d)}</span></td>
+    <td class="wrap">${x.rows.length?x.rows.map(r=>`${esc(r.section)}<span class="s2">${esc(r.client)}</span>`).join(''):'—'}</td>
+    <td class="n">${x.plan?rn(x.plan):'—'}</td>
+    <td class="wrap">${x.a?(x.got?esc(x.a.product_name||x.a.drawing_no||'Not stated'):`<span class="muted">${LABEL[x.a.status]}${x.a.reason&&x.a.reason.toLowerCase()!==LABEL[x.a.status].toLowerCase()?' · '+esc(x.a.reason):''}</span>`):'—'}</td>
+    <td class="n">${x.a?rn(x.got):'—'}</td><td class="n ${x.a&&x.got-x.plan<0?'rp-neg':''}">${x.a&&(x.plan||x.got)?rsign(Math.round((x.got-x.plan)*1000)/1000):'—'}</td>
+    <td><span class="tag ${x.cls}">${esc(x.st)}</span></td></tr>`).join('')}
+  </tbody><tfoot><tr><td colspan="2"><b>Days recorded so far</b></td><td class="n"><b>${rn(v.todate)}</b></td><td></td><td class="n"><b>${rn(v.actual)}</b></td><td class="n"><b>${rsign(Math.round((v.actual-v.todate)*1000)/1000)}</b></td><td><b>${v.pct==null?'—':v.pct.toFixed(1)+'%'}</b></td></tr></tfoot></table></div>`;
+}
+function rpSecHtml(v){
+  return `<div class="tblwrap"><table class="dtbl rp-t"><thead><tr><th>Section</th><th class="n">Week plan MT</th><th class="n">Plan to date</th><th class="n">Actual MT</th><th class="n">Still to roll</th><th class="n">% of week</th></tr></thead><tbody>
+  ${v.groups.map(g=>`<tr><td class="wrap">${esc(g.name)}${g.un?' <span class="tag UNKNOWN">Unplanned</span>':''}</td><td class="n">${g.un?'—':rn(g.plan)}</td><td class="n">${g.un?'—':rn(g.todate)}</td><td class="n"><b>${rn(g.act)}</b></td><td class="n">${g.un?'—':rn(Math.max(0,g.plan-g.act))}</td><td class="n">${g.plan?(100*g.act/g.plan).toFixed(1)+'%':'—'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function rpPlanHtml(P){
+  const H=['Date','Client','Mill','Section','RM MT','Finished MT','Grade','Billet','Brand','Heat no.','Length (m)','Marking','Order','Remarks'];
+  return `<div class="tblwrap"><table class="dtbl rp-t"><thead><tr>${H.map((h,i)=>`<th class="${i==4||i==5||i==10?'n':''}">${h}</th>`).join('')}</tr></thead><tbody>
+  ${rpDays(P.week_start).map(d=>{ const rs=P.rows.filter(r=>r.plan_date===d);
+    if(!rs.length) return `<tr><td>${fmt(d)}<span class="s2">${rpDow(d)}</span></td><td colspan="13" class="muted">${new Date(d+'T00:00:00Z').getUTCDay()===2?'Weekly off':'No rolling planned'}</td></tr>`;
+    return rs.map(r=>`<tr><td>${fmt(d)}<span class="s2">${rpDow(d)}</span></td><td class="wrap">${esc(r.client)}</td><td>${esc(r.mill)}</td><td class="wrap"><b>${esc(r.section)}</b></td><td class="n">${rn(r.rm_mt)}</td><td class="n">${rn(r.finished_mt)}<span class="s2">${Number(r.yield_pct)}%</span></td><td>${esc(r.grade||'—')}</td><td>${esc(r.billet_size||'—')}</td><td>${esc(r.brand||'—')}</td><td>${esc(r.heat_no||'—')}</td><td class="n">${r.length_m??'—'}</td><td>${esc(r.marking||'—')}</td><td>${r.po_no?esc(r.po_no)+(r.dp?`<span class="s2" ${r.dp<d?'style="color:#b02a37"':''}>DP ${fmt(r.dp)}${r.dp<d?' · after DP':''}</span>`:''):'—'}</td><td class="wrap">${esc(r.remarks||'—')}</td></tr>`).join(''); }).join('')}
+  </tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td class="n"><b>${rn(rsum(P.rows,r=>r.rm_mt))}</b></td><td class="n"><b>${rn(rsum(P.rows,r=>r.finished_mt))}</b></td><td colspan="8"></td></tr></tfoot></table></div>`;
+}
+const rpBilHtml=b=>`<div class="tblwrap"><table class="dtbl rp-t"><thead><tr><th>Billet</th><th class="n">Needed MT</th><th class="n">In stock</th><th class="n">Expected in</th><th class="n">Balance</th></tr></thead><tbody>${b.map(g=>`<tr><td>${esc(g.key)}</td><td class="n">${rn(g.need)}</td><td class="n">${g.bal==null?'Not entered':rn(g.stock)}</td><td class="n">${g.inward===''||g.inward==null?'—':rn(g.inward)}</td><td class="n ${g.bal<0?'rp-neg':''}">${g.bal==null?'—':g.bal<0?'Short '+rn(-g.bal):rn(g.bal)}</td></tr>`).join('')}</tbody></table></div>`;
+
+function rpDraw(){
+  if(RPE) return rpEditDraw();
+  const P=RP, h=P.head, v=rpPva(P);
+  const btn=(h&&P.rows.length?`<button class="a" onclick="rpPrint()">Print</button>`:'')+
+    (P.can_edit?`<button class="a gold" onclick="rpEdit()">${!h?'Enter plan':h.status==='DRAFT'?'Continue draft':'Revise plan'}</button>`:'');
+  let s=rpBar((h?`<span class="tag ${h.status==='ISSUED'?'PRODUCTION':'UNKNOWN'}">${h.status==='ISSUED'?'Issued · rev '+h.revision:'Draft'}</span>`:'')+btn);
+  if(!h) s+=`<div class="card"><div class="t-title">No rolling plan for this week</div><div class="t-sub">${P.can_edit?'Enter the plan to start comparing it with what the mill rolls.':'It will appear here once the plan is issued.'}${P.actuals.some(a=>Number(a.qty_mt)>0)?` The mill log shows ${rn(v.actual)} MT rolled this week.`:''}</div></div>`;
+  else if(h.status==='DRAFT') s+=`<p class="muted" style="margin:0 4px 10px">Draft, seen only by you and Admin. Planned vs actual starts once the plan is issued.</p><h2>Plan</h2>`+rpPlanHtml(P)+`<h2>Billet position</h2>`+rpBilHtml(rpBillets(P.rows,h.billets))+(h.notes?`<div class="card"><div class="t-sub">${esc(h.notes)}</div></div>`:'');
+  else {
+    const gap=Math.round((v.actual-v.todate)*1000)/1000;
+    s+=`<div class="kpi"><div><b>${rn(v.week)}</b><span>MT planned this week</span></div><div><b>${rn(v.todate)}</b><span>MT planned, days recorded</span></div>
+      <div><b>${rn(v.actual)}</b><span>MT rolled</span></div><div class="${gap<0?'alert':''}"><b>${rsign(gap)}</b><span>MT variance</span></div>
+      <div class="${v.pct!=null&&v.pct<80?'alert':v.pct!=null&&v.pct<95?'warn':''}"><b>${v.pct==null?'—':v.pct.toFixed(1)+'%'}</b><span>Plan achieved</span></div></div>
+    ${v.missing.length?`<div class="card" style="border-left:3px solid var(--warn)"><div class="t-title">${v.missing.length} day${v.missing.length>1?'s':''} not yet in the mill log</div><div class="t-sub">${v.missing.map(fmt).join(', ')}. Left out of both plan and actual until recorded.</div></div>`:''}
+    <h2>Planned vs actual, day by day</h2>${rpPvaHtml(v,P)}<h2>Planned vs actual, by section</h2>${rpSecHtml(v)}
+    <p class="muted" style="margin:-6px 4px 10px">Plan is finished MT. Actual is the MT in the mill log, matched by drawing number.</p>
+    <h2>Plan</h2>${rpPlanHtml(P)}<h2>Billet position</h2>${rpBilHtml(rpBillets(P.rows,h.billets))}
+    ${h.notes?`<div class="card"><div class="t-title">Notes</div><div class="t-sub" style="white-space:pre-line">${esc(h.notes)}</div></div>`:''}
+    ${P.revisions.length>1?`<h2>Revisions</h2><div class="card">${P.revisions.map(r=>`<div class="t-sub">Rev ${r.revision} · ${new Date(r.at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'})} · ${esc(r.by||'')}${r.reason?' · '+esc(r.reason):''}</div>`).join('')}</div>`:''}`;
+  }
+  if(RPL.length) s+=`<h2>Week by week</h2>`+kskTable('t-rp',[
+    {label:'Week',sort:r=>r.week_start,cell:r=>fmt(r.week_start)+' – '+fmt(rpAdd(r.week_start,6))},
+    {label:'Plan MT',num:true,get:r=>r.planned,cell:r=>rn(r.planned)},{label:'Plan, days recorded',num:true,get:r=>r.planned_rec,cell:r=>rn(r.planned_rec)},
+    {label:'Actual MT',num:true,get:r=>r.actual,cell:r=>`<b>${rn(r.actual)}</b>`},
+    {label:'Variance',num:true,get:r=>r.actual-r.planned_rec,cell:r=>rsign(Math.round((r.actual-r.planned_rec)*1000)/1000)},
+    {label:'Achieved',num:true,get:r=>r.planned_rec>0?r.actual/r.planned_rec:null,cell:r=>r.planned_rec>0?(100*r.actual/r.planned_rec).toFixed(1)+'%':'—'},
+    {label:'Days not recorded',num:true,get:r=>r.days_missing}],RPL,{sortCol:0,sortDir:-1,onRow:r=>`rpGo('${r.week_start}')`});
+  $('#main').innerHTML=s;
+}
+
+/* ---- entry ---- */
+const RP_F={rm_mt:1,yield_pct:1,grade:1,billet_size:1};
+async function rpEdit(){
+  if(!RPO) try{ RPO=await rpc('rolling_order_lines',{}); }catch(e){ return; }
+  const h=RP.head;
+  RPE={week:RPW,token:h?h.token:null,issued:!!h&&h.status==='ISSUED',rows:RP.rows.map(r=>({...r})),billets:h?(h.billets||[]).map(b=>({...b})):[],notes:h?h.notes||'':'',dirty:false};
+  if(!RPE.rows.length) rpRow(true); rpEditDraw();
+}
+function rpRow(quiet){
+  const l=RPE.rows[RPE.rows.length-1]; let d=l?rpAdd(l.plan_date,1):RPE.week;
+  if(new Date(d+'T00:00:00Z').getUTCDay()===2) d=rpAdd(d,1);
+  if(d>rpAdd(RPE.week,6)) d=rpAdd(RPE.week,6);
+  RPE.rows.push({mill:'S',yield_pct:95,grade:'',billet_size:'',brand:'',...(l||{}),id:null,plan_date:d,heat_no:'',remarks:'',...(l?{}:{client:'',section:'',rm_mt:''})});
+  if(!quiet){ RPE.dirty=true; rpEditDraw(); }
+}
+function rpDup(i){ RPE.rows.splice(i+1,0,{...RPE.rows[i],id:null,heat_no:'',po_line_id:null,po_no:null,client:'',rm_mt:''}); RPE.dirty=true; rpEditDraw(); }
+function rpDel(i){ RPE.rows.splice(i,1); RPE.dirty=true; rpEditDraw(); }
+function rpSet(i,k,v){ RPE.rows[i][k]=v; RPE.dirty=true; if(RP_F[k]) rpCalc(i); }
+function rpDate(i,v){ RPE.rows[i].plan_date=v; RPE.dirty=true; rpEditDraw(); }
+function rpPick(i,id){ const r=RPE.rows[i], o=RPO.find(x=>x.id===id); r.po_line_id=id||null; r.po_no=o?o.po_no:null;
+  if(o){ r.client=o.customer; r.section=o.drawing_no||o.item; } RPE.dirty=true; rpEditDraw(); }
+function rpBil(k,f,v){ let b=RPE.billets.find(x=>x.key===k); if(!b) RPE.billets.push(b={key:k,stock:'',inward:''}); b[f]=v; RPE.dirty=true;
+  const g=rpBillets(RPE.rows,RPE.billets), j=g.findIndex(x=>x.key===k), c=document.getElementById('rpb-'+j); if(c) c.innerHTML=rpBal(g[j]); }
+const rpBal=g=>g.bal==null?'—':g.bal<0?`<span class="rp-neg">Short ${rn(-g.bal)}</span>`:rn(g.bal);
+function rpCalc(i){ const c=document.getElementById('rpf-'+i); if(c) c.textContent=rn(rpFin(RPE.rows[i])); rpTotals(); }
+function rpTotals(){
+  $('#rp-trm').textContent=rn(rsum(RPE.rows,r=>r.rm_mt)); $('#rp-tfin').textContent=rn(rsum(RPE.rows,rpFin));
+  $('#rp-bil').innerHTML=rpBillets(RPE.rows,RPE.billets).map((g,j)=>`<tr><td>${esc(g.key)}</td><td class="n">${rn(g.need)}</td>
+    <td><input type="number" step="0.001" min="0" value="${esc(g.stock)}" data-k="${esc(g.key)}" oninput="rpBil(this.dataset.k,'stock',this.value)" aria-label="Billet in stock"></td>
+    <td><input type="number" step="0.001" min="0" value="${esc(g.inward)}" data-k="${esc(g.key)}" oninput="rpBil(this.dataset.k,'inward',this.value)" aria-label="Billet expected"></td><td class="n" id="rpb-${j}">${rpBal(g)}</td></tr>`).join('');
+}
+async function rpCopy(){
+  const p=await rpc('rolling_plan_get',{p_week:rpAdd(RPE.week,-7)});
+  if(!p.rows.length){ toast('There is no plan for the previous week'); return; }
+  if(RPE.rows.some(r=>r.client||r.section)&&!confirm("Replace the lines below with the previous week's plan?")) return;
+  RPE.rows=p.rows.map(r=>({...r,id:null,plan_date:rpAdd(r.plan_date,7),heat_no:''})); RPE.dirty=true; rpEditDraw();
+}
+function rpEditDraw(){
+  const E=RPE; E.rows=E.rows.map((r,i)=>[r,i]).sort((a,b)=>a[0].plan_date<b[0].plan_date?-1:a[0].plan_date>b[0].plan_date?1:a[1]-b[1]).map(x=>x[0]);
+  const inp=(r,i,k,w,x='')=>`<input value="${esc(r[k]??'')}" style="width:${w}px" oninput="rpSet(${i},'${k}',this.value)" ${x}>`;
+  const numA='type="number" step="0.001" min="0"';
+  $('#main').innerHTML=rpBar(`<button class="a" onclick="rpCopy()">Copy previous week</button>`)+`
+  <p class="muted" style="margin:0 4px 10px">One line per client per day. Choosing an order fills the client and section, which you can still edit. Days left empty are treated as no rolling.</p>
+  <div class="tblwrap rpe"><table class="dtbl"><thead><tr>${['Date','Order','Client','Mill','Section','RM MT','Yield %','Finished MT','Grade','Billet','Brand','Length (m)','Heat no.','Marking','Remarks',''].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>
+  ${E.rows.map((r,i)=>`<tr><td><select style="width:128px" onchange="rpDate(${i},this.value)" aria-label="Date">${rpDays(E.week).map(d=>`<option value="${d}" ${d===r.plan_date?'selected':''}>${rpDow(d).slice(0,3)} ${fmt(d).slice(0,6)}</option>`).join('')}</select></td>
+    <td><select style="width:190px" onchange="rpPick(${i},this.value)" aria-label="Order"><option value="">No order linked</option>${r.po_line_id&&!RPO.some(o=>o.id===r.po_line_id)?`<option value="${r.po_line_id}" selected>${esc(r.po_no||'Linked order')}</option>`:''}${RPO.map(o=>`<option value="${o.id}" ${o.id===r.po_line_id?'selected':''}>${esc(o.customer.slice(0,28))} · ${esc(o.drawing_no||o.item.slice(0,30))} · ${num(o.balance)} ${esc(o.uom||'')} pending${o.dp?' · DP '+fmt(o.dp):''} · ${esc(o.po_no.split('/').pop())}</option>`).join('')}</select></td>
+    <td>${inp(r,i,'client',150,'aria-label="Client"')}</td><td><select style="width:58px" onchange="rpSet(${i},'mill',this.value)" aria-label="Mill">${['S','B'].map(m=>`<option ${m===r.mill?'selected':''}>${m}</option>`).join('')}</select></td>
+    <td>${inp(r,i,'section',140,'list="rp-sec" aria-label="Section"')}</td><td>${inp(r,i,'rm_mt',84,numA+' aria-label="RM MT"')}</td><td>${inp(r,i,'yield_pct',66,'type="number" step="0.1" min="50" max="100" aria-label="Yield"')}</td><td class="n" id="rpf-${i}">${rn(rpFin(r))}</td>
+    <td>${inp(r,i,'grade',84,'list="rp-gr" aria-label="Grade"')}</td><td>${inp(r,i,'billet_size',96,'list="rp-bs" aria-label="Billet size"')}</td><td>${inp(r,i,'brand',104,'list="rp-br" aria-label="Brand"')}</td><td>${inp(r,i,'length_m',70,numA+' aria-label="Length"')}</td><td>${inp(r,i,'heat_no',90,'aria-label="Heat number"')}</td><td>${inp(r,i,'marking',76,'aria-label="Marking"')}</td><td>${inp(r,i,'remarks',140,'aria-label="Remarks"')}</td>
+    <td style="white-space:nowrap"><button class="a" onclick="rpDup(${i})" title="Add another client on this day">+ Same day</button> <button class="a" onclick="rpDel(${i})" aria-label="Remove line">✕</button></td></tr>`).join('')}
+  </tbody><tfoot><tr><td colspan="5"><button class="a" onclick="rpRow()">+ Add line</button> <b style="margin-left:10px">Total</b></td><td class="n"><b id="rp-trm"></b></td><td></td><td class="n"><b id="rp-tfin"></b></td><td colspan="8"></td></tr></tfoot></table></div>
+  ${[['rp-sec',['T-5916','T-1898','T-5916/1898','JFP T-5551','JFP T-5848','JFP T-5849','52 kg T-090(M)','52 kg T-5915','GJF/P Bar T-2572','Steel Sleeper','Base Plate','ML T-8748','ML T-3741','ML T-3742']],['rp-gr',['CK-45','MS']],['rp-bs',['110x110','125x125','160x160','250x250']],['rp-br',['Drolia','Vaswani','Karnikripa','Mahendra']]].map(([id,o])=>`<datalist id="${id}">${o.map(x=>`<option value="${x}">`).join('')}</datalist>`).join('')}
+  <h2>Billet position</h2><div class="tblwrap rpe" style="max-width:760px"><table class="dtbl"><thead><tr><th>Billet</th><th class="n">Needed MT</th><th>In stock MT</th><th>Expected in MT</th><th class="n">Balance</th></tr></thead><tbody id="rp-bil"></tbody></table></div>
+  <div class="card"><label style="margin:0">Notes</label><textarea rows="2" oninput="RPE.notes=this.value;RPE.dirty=true">${esc(E.notes)}</textarea>
+  <div class="row" style="margin-top:12px"><button class="a gold" id="rp-issue" onclick="rpSave(true)">${E.issued?'Issue revision':'Issue plan'}</button>${E.issued?'':`<button class="a dark" id="rp-draft" onclick="rpSave(false)">Save draft</button>`}<button class="a" onclick="if(rpLeave())rpDraw()">Cancel</button></div>
+  <div class="t-sub" style="margin-top:8px">Issuing shows the plan to everyone with Production access and fills this week's Rolling Mill plan on the dashboard, unless that is already posted.</div></div>`;
+  rpTotals();
+}
+async function rpSave(issue){
+  let why=null;
+  if(RPE.issued){ why=prompt('Why is the plan being revised? (at least 5 characters)'); if(why===null) return; }
+  const b=['rp-issue','rp-draft'].map(x=>document.getElementById(x)).filter(Boolean); b.forEach(x=>x.disabled=true);
+  const used=new Set(rpBillets(RPE.rows,[]).map(g=>g.key)), K=['plan_date','po_line_id','client','mill','section','rm_mt','yield_pct','grade','billet_size','brand','heat_no','length_m','marking','remarks'];
+  try{
+    const r=await rpc('rolling_plan_save',{p_week:RPE.week,p_rows:RPE.rows.map(x=>Object.fromEntries(K.map(k=>[k,x[k]??'']))),p_billets:RPE.billets.filter(x=>used.has(x.key)),p_notes:RPE.notes,p_issue:issue,p_reason:why,p_token:RPE.token});
+    RPE=null; await render.roll();
+    toast(!issue?'Draft saved':r.dashboard==='POSTED'?'Plan issued. The dashboard plan is already posted, so it was not changed.':'Plan issued');
+  }catch(e){ b.forEach(x=>x.disabled=false); }
+}
+function rpPrint(){
+  const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print'); return; }
+  const P=RP, v=rpPva(P), iss=P.head.status==='ISSUED';
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>Rolling Plan ${fmt(P.week_start)}</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px Arial,sans-serif;color:#000}h1{font-size:16px;margin:0}h2{font-size:12px;margin:12px 0 4px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #555;padding:3px 5px;text-align:left;vertical-align:top}th{background:#eee}.n{text-align:right}.s2{display:block;font-size:9px;color:#444}.muted{color:#444}tr{break-inside:avoid}</style>
+  <h1>${iss?'':'DRAFT '}ROLLING PLAN (ROLLING MILL)</h1><p>KSK Engineering Industries Pvt. Ltd. · ${fmt(P.week_start)} to ${fmt(rpAdd(P.week_start,6))}${iss?' · Revision '+P.head.revision:''}</p>${rpPlanHtml(P)}<h2>Billet position</h2>${rpBilHtml(rpBillets(P.rows,P.head.billets))}${P.head.notes?'<p><b>Notes:</b> '+esc(P.head.notes)+'</p>':''}${iss&&v.days.some(x=>x.a)?'<h2>Planned vs actual</h2>'+rpPvaHtml(v,P):''}`);
+  w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
+}
+
 // ---- boot ----
 (async ()=>{
   const {data:{session}} = await sb.auth.getSession();
@@ -499,7 +717,8 @@ render.fab = async () => {
   if(error || !data?.length){ location.href='./index.html'; return; }
   ME = data[0];
   $('#who').textContent = ME.full_name.split(' ')[0] + ' · ' + ME.role;
-  drawNav(); render.daily();
+  if(location.hash==='#rolling') TAB='roll';
+  drawNav(); render[TAB]();
 })();
 </script>
 <script>
