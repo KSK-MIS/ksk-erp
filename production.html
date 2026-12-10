@@ -605,7 +605,7 @@ const rpBilHtml=b=>`<div class="tblwrap"><table class="dtbl rp-t"><thead><tr><th
 function rpDraw(){
   if(RPE) return rpEditDraw();
   const P=RP, h=P.head, v=rpPva(P);
-  const btn=(h&&P.rows.length?`<button class="a" onclick="rpPrint()">Print</button>`:'')+
+  const btn=(h&&P.rows.length?`<button class="a" onclick="rpExport('xl',this)">Excel</button><button class="a" onclick="rpExport('pdf',this)">PDF</button><button class="a" onclick="rpPrint()">Print</button>`:'')+
     (P.can_edit?`<button class="a gold" onclick="rpEdit()">${!h?'Enter plan':h.status==='DRAFT'?'Continue draft':'Revise plan'}</button>`:'');
   let s=rpBar((h?`<span class="tag ${h.status==='ISSUED'?'PRODUCTION':'UNKNOWN'}">${h.status==='ISSUED'?'Issued · rev '+h.revision:'Draft'}</span>`:'')+btn);
   if(!h) s+=`<div class="card"><div class="t-title">No rolling plan for this week</div><div class="t-sub">${P.can_edit?'Enter the plan to start comparing it with what the mill rolls.':'It will appear here once the plan is issued.'}${P.actuals.some(a=>Number(a.qty_mt)>0)?` The mill log shows ${rn(v.actual)} MT rolled this week.`:''}</div></div>`;
@@ -701,6 +701,95 @@ async function rpSave(issue){
     toast(!issue?'Draft saved':r.dashboard==='POSTED'?'Plan issued. The dashboard plan is already posted, so it was not changed.':'Plan issued');
   }catch(e){ b.forEach(x=>x.disabled=false); }
 }
+/* ---- export: Excel and PDF ---- libraries load only when first used */
+const RP_LIB={
+  xl:['exceljs@4.4.0/dist/exceljs.min.js','sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz'],
+  pdf:['jspdf@4.2.1/dist/jspdf.umd.min.js','sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3'],
+  at:['jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js','sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3']};
+const rpLoaded={};
+function rpLib(k){ return rpLoaded[k]=rpLoaded[k]||new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/'+RP_LIB[k][0]; s.integrity=RP_LIB[k][1]; s.crossOrigin='anonymous';
+  s.onload=ok; s.onerror=()=>{ delete rpLoaded[k]; s.remove(); no(new Error('Could not load the export tool. Check the internet connection and try again.')); }; document.head.appendChild(s); }); }
+const rpFile=x=>{ const d=s=>s.split('-').reverse().join('-'); return `KSK Rolling Plan ${d(RP.week_start)} to ${d(rpAdd(RP.week_start,6))}${RP.head.status==='DRAFT'?' DRAFT':''}.${x}`; };
+const rpSub=()=>`KSK Engineering Industries Pvt. Ltd.  |  ${fmt(RP.week_start)} to ${fmt(rpAdd(RP.week_start,6))}${RP.head.status==='ISSUED'?'  |  Revision '+RP.head.revision:''}`;
+const rpEmpty=d=>new Date(d+'T00:00:00Z').getUTCDay()===2?'Weekly off':'No rolling planned';
+async function rpExport(kind,b){
+  const t=b.textContent; b.disabled=true; b.textContent='Preparing…';
+  try{ await (kind==='xl'?rpExcel():rpPdf()); toast(kind==='xl'?'Excel file downloaded':'PDF downloaded'); }
+  catch(e){ toast(e.message||'Export failed'); }
+  finally{ b.disabled=false; b.textContent=t; }
+}
+async function rpExcel(){
+  const P=RP, L=RPL, file=rpFile('xlsx'), sub=rpSub(); await rpLib('xl');
+  const v=rpPva(P), iss=P.head.status==='ISSUED', wb=new ExcelJS.Workbook(), D=d=>new Date(d+'T00:00:00Z');
+  const M='#,##0.00##', DT='dd-mmm-yy', line={style:'thin',color:{argb:'FFBFC7D2'}}, box={top:line,left:line,bottom:line,right:line};
+  const fill=c=>({type:'pattern',pattern:'solid',fgColor:{argb:c}});
+  const F=(formula,result)=>({formula,result});
+  const sheet=(name,title,widths)=>{ const s=wb.addWorksheet(name,{pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.4,bottom:.4,header:.2,footer:.2}}});
+    s.columns=widths.map(width=>({width})); s.addRow([title]).font={name:'Calibri',bold:true,size:14,color:{argb:'FF0F2440'}}; s.addRow([sub]).font={name:'Calibri',color:{argb:'FF556677'}}; s.addRow([]); return s; };
+  const head=(s,a)=>{ const r=s.addRow(a); r.eachCell({includeEmpty:true},c=>{ c.font={name:'Calibri',bold:true,color:{argb:'FFFFFFFF'}}; c.fill=fill('FF0F2440'); c.border=box; c.alignment={wrapText:true,vertical:'middle'}; }); return r; };
+  const row=(s,a,n,opt={})=>{ const r=s.addRow(a); for(let i=1;i<=a.length;i++){ const c=r.getCell(i); c.border=box; c.alignment={vertical:'top',wrapText:true}; if(opt.bold){ c.font={name:'Calibri',bold:true}; c.fill=fill('FFEEF2F7'); } if(n[i]) c.numFmt=n[i]; } return r; };
+  const sec=(s,t)=>{ s.addRow([]); s.addRow([t]).font={name:'Calibri',bold:true,size:12,color:{argb:'FF0F2440'}}; };
+
+  let s=sheet('Rolling Plan',(iss?'':'DRAFT ')+'ROLLING PLAN (ROLLING MILL)',[12,12,26,7,22,10,9,12,10,11,13,13,10,11,19,12,24]);
+  head(s,['Date','Day','Client','B/S Mill','Section','Qty (RM) MT','Yield','Qty Finished MT','Grade','Raw Material','Brand','Heat No.','Length (m)','Marking','Order','D.P. date','Remarks']);
+  s.views=[{state:'frozen',ySplit:4}]; const a0=5, N={1:DT,6:M,7:'0.0%',8:M,16:DT};
+  rpDays(P.week_start).forEach(d=>{ const rs=P.rows.filter(r=>r.plan_date===d);
+    if(!rs.length) row(s,[D(d),rpDow(d),rpEmpty(d),...Array(14).fill(null)],N);
+    rs.forEach(r=>{ const k=s.rowCount+1; row(s,[D(d),rpDow(d),r.client,r.mill,r.section,Number(r.rm_mt),Number(r.yield_pct)/100,F(`ROUND(F${k}*G${k},3)`,Number(r.finished_mt)),r.grade,r.billet_size,r.brand,r.heat_no,r.length_m==null?null:Number(r.length_m),r.marking,r.po_no,r.dp?D(r.dp):null,r.remarks],N); }); });
+  const a1=s.rowCount;
+  row(s,['Total',null,null,null,null,F(`SUM(F${a0}:F${a1})`,rsum(P.rows,r=>r.rm_mt)),null,F(`SUM(H${a0}:H${a1})`,rsum(P.rows,r=>r.finished_mt)),...Array(9).fill(null)],N,{bold:true});
+  sec(s,'Billet position (MT)'); head(s,['Billet','','Needed','','In stock','Expected in','','Balance']);
+  rpBillets(P.rows,P.head.billets).forEach(g=>{ const k=s.rowCount+1, has=g.bal!=null; row(s,[g.key,null,g.need,null,has?Number(g.stock):'Not entered',g.inward===''||g.inward==null?null:Number(g.inward),null,has?F(`E${k}+F${k}-C${k}`,g.bal):null],{3:M,5:M,6:M,8:M+';[Red]-'+M}); s.mergeCells(`A${k}:B${k}`); });
+  if(P.head.notes){ sec(s,'Notes'); const r=s.addRow([P.head.notes]); s.mergeCells(`A${r.number}:Q${r.number}`); r.getCell(1).alignment={wrapText:true,vertical:'top'}; r.height=15*Math.max(1,P.head.notes.split('\n').length); }
+
+  if(iss){
+    s=sheet('Planned vs Actual','PLANNED VS ACTUAL (ROLLING MILL)',[14,12,30,28,12,28,12,12,24]);
+    head(s,['Date','Day','Planned section','Client','Plan MT','Actually rolled','Actual MT','Variance MT','Result']); s.views=[{state:'frozen',ySplit:4}];
+    const b0=5, n={1:DT,5:M,7:M,8:'+'+M+';[Red]-'+M+';0.00'};
+    v.days.forEach(x=>{ const k=s.rowCount+1; row(s,[D(x.d),rpDow(x.d),x.rows.map(r=>r.section).join('\n')||null,x.rows.map(r=>r.client).join('\n')||null,x.plan||null,
+      x.a?(x.got?x.a.product_name||x.a.drawing_no||'Not stated':LABEL[x.a.status]+(x.a.reason?' · '+x.a.reason:'')):null,x.a?x.got:null,x.a?F(`G${k}-E${k}`,x.got-x.plan):null,x.st],n); });
+    const b1=s.rowCount, k=b1+1;
+    row(s,['Recorded days',null,null,null,F(`SUMIFS(E${b0}:E${b1},G${b0}:G${b1},"<>")`,v.todate),null,F(`SUM(G${b0}:G${b1})`,v.actual),F(`G${k}-E${k}`,v.actual-v.todate),F(`IF(E${k}=0,"",G${k}/E${k})`,v.pct==null?'':v.pct/100)],{...n,9:'0.0%'},{bold:true}).getCell(9).alignment={horizontal:'left',vertical:'top'};
+    s.addRow(['Days not yet in the mill log are left out of both plan and actual. Plan is finished MT; actual is the MT in the mill log.']).font={name:'Calibri',italic:true,color:{argb:'FF556677'}};
+    sec(s,'By section'); head(s,['Section','','Week plan MT','Plan to date MT','Actual MT','Still to roll MT','% of week']);
+    v.groups.forEach(g=>{ const k=s.rowCount+1; row(s,[g.name+(g.un?' (unplanned)':''),null,g.un?null:g.plan,g.un?null:g.todate,g.act,g.un?null:F(`MAX(0,C${k}-E${k})`,Math.max(0,g.plan-g.act)),g.plan?F(`E${k}/C${k}`,g.act/g.plan):null],{3:M,4:M,5:M,6:M,7:'0.0%'}); s.mergeCells(`A${k}:B${k}`); });
+    if(L.length){
+      s=sheet('Week by week','WEEK BY WEEK (ROLLING MILL)',[14,14,12,16,12,14,12,14]); s.getCell('A2').value='KSK Engineering Industries Pvt. Ltd.';
+      head(s,['Week from','Week to','Plan MT','Plan MT, days recorded','Actual MT','Variance MT','Achieved','Days not recorded']);
+      L.forEach(r=>{ const k=s.rowCount+1,p=Number(r.planned_rec),a=Number(r.actual); row(s,[D(r.week_start),D(rpAdd(r.week_start,6)),Number(r.planned),p,a,F(`E${k}-D${k}`,a-p),F(`IF(D${k}=0,"",E${k}/D${k})`,p?a/p:''),Number(r.days_missing)],{1:DT,2:DT,3:M,4:M,5:M,6:M,7:'0.0%'}); });
+    }
+  }
+  const buf=await wb.xlsx.writeBuffer(), u=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})), a=document.createElement('a');
+  a.href=u; a.download=file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),10000);
+}
+async function rpPdf(){
+  const P=RP, file=rpFile('pdf'), sub=rpSub(); await rpLib('pdf'); await rpLib('at');
+  const v=rpPva(P), iss=P.head.status==='ISSUED', doc=new jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+  let y=12; doc.setFont('helvetica','bold').setFontSize(14).text((iss?'':'DRAFT ')+'ROLLING PLAN (ROLLING MILL)',10,y); doc.setFont('helvetica','normal').setFontSize(9).text(sub,10,y+=5);
+  const right=a=>Object.fromEntries(a.map(i=>[i,{halign:'right'}]));
+  const table=(head,body,nums,foot,opt={})=>{ doc.autoTable({startY:y+3,head:[head],body,foot:foot?[foot]:undefined,showFoot:'lastPage',margin:{left:10,right:10,bottom:14},theme:'grid',rowPageBreak:'avoid',
+    styles:{fontSize:7.5,cellPadding:1.3,textColor:20,lineColor:150,lineWidth:.1,valign:'top'},headStyles:{fillColor:[15,36,64],textColor:255},footStyles:{fillColor:[238,242,247],textColor:20,fontStyle:'bold'},columnStyles:right(nums),
+    didParseCell:c=>{ if(c.section!=='body'&&nums.includes(c.column.index)) c.cell.styles.halign='right'; if(opt.cell) opt.cell(c); }}); y=doc.lastAutoTable.finalY; };
+  const title=t=>{ if(y>172){ doc.addPage(); y=8; } doc.setFont('helvetica','bold').setFontSize(11).setTextColor(15,36,64).text(t,10,y+=8); doc.setTextColor(0); y-=1; };
+  const body=[]; rpDays(P.week_start).forEach(d=>{ const rs=P.rows.filter(r=>r.plan_date===d), day=fmt(d)+'\n'+rpDow(d);
+    if(!rs.length) body.push([day,{content:rpEmpty(d),colSpan:13}]);
+    rs.forEach(r=>body.push([day,r.client,r.mill,r.section,rn(r.rm_mt),rn(r.finished_mt),r.grade||'',r.billet_size||'',r.brand||'',r.heat_no||'',r.length_m??'',r.marking||'',r.po_no?r.po_no+(r.dp?'\nDP '+fmt(r.dp):''):'',r.remarks||''])); });
+  table(['Date','Client','Mill','Section','Qty (RM) MT','Finished MT','Grade','Raw Material','Brand','Heat No.','Length (m)','Marking','Order','Remarks'],body,[4,5,10],[{content:'Total',colSpan:4},rn(rsum(P.rows,r=>r.rm_mt)),rn(rsum(P.rows,r=>r.finished_mt)),{content:'',colSpan:8}]);
+  title('Billet position (MT)');
+  table(['Billet','Needed','In stock','Expected in','Balance'],rpBillets(P.rows,P.head.billets).map(g=>[g.key,rn(g.need),g.bal==null?'Not entered':rn(g.stock),g.inward===''||g.inward==null?'':rn(g.inward),g.bal==null?'':g.bal<0?'Short '+rn(-g.bal):rn(g.bal)]),[1,2,3,4]);
+  if(P.head.notes){ title('Notes'); doc.setFont('helvetica','normal').setFontSize(9); const t=doc.splitTextToSize(P.head.notes,277); y+=5; t.forEach(l=>{ if(y>194){ doc.addPage(); y=14; } doc.text(l,10,y); y+=4; }); }
+  if(iss){
+    doc.addPage(); y=4; title('Planned vs actual, day by day');
+    table(['Date','Planned','Plan MT','Actually rolled','Actual MT','Variance','Result'],v.days.map(x=>[fmt(x.d)+'\n'+rpDow(x.d),x.rows.map(r=>r.section+' ('+r.client+')').join('\n')||'-',x.plan?rn(x.plan):'-',x.a?(x.got?x.a.product_name||x.a.drawing_no||'Not stated':LABEL[x.a.status]):'-',x.a?rn(x.got):'-',x.a&&(x.plan||x.got)?rsign(Math.round((x.got-x.plan)*1000)/1000):'-',x.st]),[2,4,5],
+      [{content:'Days recorded so far',colSpan:2},rn(v.todate),'',rn(v.actual),rsign(Math.round((v.actual-v.todate)*1000)/1000),v.pct==null?'-':v.pct.toFixed(1)+'% achieved'],{cell:c=>{ if(c.section==='body'&&c.column.index===5&&String(c.cell.raw).startsWith('-')&&c.cell.raw!=='-') c.cell.styles.textColor=[176,42,55]; }});
+    title('Planned vs actual, by section');
+    table(['Section','Week plan MT','Plan to date','Actual MT','Still to roll','% of week'],v.groups.map(g=>[g.name+(g.un?' (unplanned)':''),g.un?'-':rn(g.plan),g.un?'-':rn(g.todate),rn(g.act),g.un?'-':rn(Math.max(0,g.plan-g.act)),g.plan?(100*g.act/g.plan).toFixed(1)+'%':'-']),[1,2,3,4,5]);
+    doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text('Plan is finished MT; actual is the MT in the mill log.'+(v.missing.length?' Not yet recorded, left out of both: '+v.missing.map(fmt).join(', ')+'.':''),10,y+5);
+  }
+  const n=doc.getNumberOfPages(); for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('helvetica','normal').setFontSize(7.5).setTextColor(110).text(`Page ${i} of ${n}`,287,203,{align:'right'}); }
+  doc.save(file);
+}
+
 function rpPrint(){
   const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print'); return; }
   const P=RP, v=rpPva(P), iss=P.head.status==='ISSUED';
