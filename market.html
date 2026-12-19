@@ -174,7 +174,7 @@
   </div>
 
   <nav class="mm-tabs" id="tabs">
-    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button>
+    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button><button data-t="fr">Freight split</button>
   </nav>
 
   <section data-tab="dash">
@@ -246,10 +246,28 @@
     </div>
   </section>
 
+  <section data-tab="fr" hidden>
+    <h2>Freight split · by firm <span class="muted" id="fr-sub"></span></h2>
+    <div class="card mm-tw"><table>
+      <thead><tr><th>Firm</th><th>Works (as used)</th><th class="n">Avg km</th><th class="n">Freight quoted</th><th class="n">Freight ₹/kg</th><th class="n">Landed ₹/kg</th><th class="n">Basic ₹/kg (ex-freight)</th><th class="n">L1 items</th><th class="n">Bids</th></tr></thead>
+      <tbody id="t-frf"></tbody></table>
+      <p class="muted" style="margin-top:8px">Medians across the firm's bids in this product. <b>Landed ₹/kg</b> = the same ₹/kg as the rest of this page (ex-GST, incl. packing, freight, forwarding). <b>Basic ₹/kg</b> = landed less freight. Where a firm quoted freight separately, its own figure is used; where freight was left blank, it is taken as included in the basic rate and estimated at ₹3 per tonne-km (₹0.003/kg/km) from the firm's works to the consignee's depot, then taken out. Sorted cheapest basic first.</p>
+    </div>
+    <h2>Freight split · tender-wise</h2>
+    <div class="card mm-tw"><table>
+      <thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing(s)</th><th>Delivered to</th><th class="n">Bids</th><th>KSK</th><th class="n">L1 basic ₹/kg</th><th class="n">KSK basic ₹/kg</th></tr></thead>
+      <tbody id="t-frt"></tbody></table>
+      <div class="row" style="margin-top:8px"><button class="a" id="fr-more">Show 40 more</button><span class="muted" id="fr-count"></span></div>
+      <p class="muted" style="margin-top:8px">Click a tender to see every firm's split. Distance = straight line × 1.3 for the road route. Depot basis: <span class="sc stated">tender doc</span> consignee list read from the tender document (quantity-weighted where it gives quantities); <span class="sc edited">director</span> depots you confirmed; <span class="sc">mapped</span> consignee on the tabulation matched to its station; <span class="sc partly">provisional</span>; <span class="sc check">unresolved</span> location not known, no split. Firm works = the city on the IREPS tabulation unless noted. <i>est.</i> = freight blank, estimated. <i>flag</i> = quoted freight above ₹20/kg (a lump sum or a unit mismatch), estimate used instead.</p>
+      <p class="muted" id="fr-gaps"></p>
+    </div>
+  </section>
+
   <details class="mm-notes card"><summary>How these numbers are worked out</summary><ul>
     <li>Source: 616 IREPS tabulation PDFs from the Drive tender archive (2022 to mid-2026, duplicates removed) and 59 emailed CS (June to December 2026). Every bid's final rate was recomputed from basic, discount, packing, freight, forwarding and GST and checked against the IREPS figure; 12 tenders that did not fully reconcile are flagged for review.</li>
     <li>Opening-round tabulation (CS) only. Reverse auctions, negotiations and counter-offers are not included, so an L2 later counter-offered the L1 rate shows as a loss.</li>
     <li>Weights come from the cost sheets (fish plate, switch, ISEJ and GIRJ master sheets); fittings prices from the Fittings tab of the fish-plate cost sheet (incl. freight). Each tender's own set contents and exclusions are read from its item description. Any item's weight can be corrected from the Tender-wise tab.</li>
+    <li>Freight split: works locations from the city on each firm's IREPS tabulation (Eastern Track Udyog at Salanpur; Nityanand at Bhiwadi, per Director); consignee depots from the tabulation, or the tender document's consignee list for "anywhere in the zone" tenders (NWR, ER, SWR, WCR); for WR, CR, SCR, SCoR and NCR the division headquarters you confirmed. Blank freight is estimated at ₹3/t-km and taken out of the basic rate.</li>
     <li>Only the Director can open this page; the database refuses the data to everyone else.</li>
   </ul></details>
 </main>
@@ -461,13 +479,58 @@ function ovTable(){
     order.map(([d,m])=>{ const T=tot(m); return `<tr><td>${esc(d)}</td>${yrs.map(y=>`<td>${cell(m[y])}</td>`).join('')}<td><b>${fi(T.n)} · ${T.t?ft(T.t):'—'}${T.miss?'*':''}</b></td></tr>`; }).join('')+
     `<tr><td><b>All drawings</b></td>${yt.map(x=>`<td><b>${fi(x.n)} · ${ft(x.t)}</b></td>`).join('')}<td><b>${fi(yt.reduce((a,x)=>a+x.n,0))} · ${ft(yt.reduce((a,x)=>a+x.t,0))}</b></td></tr></tbody>`;
 }
+
+let FR=null, FRKEY=null, FRSHOW=40, FROPEN=new Set();
+async function loadFr(){
+  const key=PROD+'|'+(RLY||''); if(FRKEY===key && FR){ frRender(); return; }
+  $('#t-frf').innerHTML='<tr><td colspan="9" class="muted">Loading…</td></tr>'; $('#t-frt').innerHTML='';
+  const r=await sb.rpc('tnd_freight',{p_category:PROD,p_railway:RLY});
+  if(r.error){ $('#t-frf').innerHTML=`<tr><td colspan="9" class="muted">Could not load: ${esc(r.error.message)}</td></tr>`; return; }
+  FR=r.data; FRKEY=key; FRSHOW=40; frRender();
+}
+const DBC={'tender doc':'stated',director:'edited',provisional:'partly',unresolved:'check'};
+const dbb = v => `<span class="sc ${DBC[v]||''}">${esc(v||'unresolved')}</span>`;
+function frRender(){
+  $('#fr-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
+  const F=(FR.firms||[]).slice().sort((a,b)=>(num(a.bkg)??1e9)-(num(b.bkg)??1e9));
+  $('#t-frf').innerHTML=F.map(x=>`<tr${x.ksk?' style="font-weight:600"':''}><td class="w">${esc(x.firm||'—')}</td><td>${esc(x.works||'not located')} <span class="muted">${x.wbasis&&x.wbasis!=='tabulation city'?'· '+esc(x.wbasis):''}</span></td>
+    <td class="n">${fi(x.km)}</td><td class="n">${x.pq==null?'—':fi(x.pq)+'%'}</td><td class="n">${fr(x.fkg)}</td><td class="n">${fr(x.lkg)}</td><td class="n"><b>${fr(x.bkg)}</b></td><td class="n">${fi(x.l1)}</td><td class="n">${fi(x.nb)}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="muted">No bids with a weight on file for this product.</td></tr>';
+  frTenders();
+  const g=FR.gaps||{}; const gl=[];
+  if((g.firms_no_loc||[]).length) gl.push('Firms with no works location: '+g.firms_no_loc.join(', '));
+  if((g.cons_unresolved||[]).length) gl.push('Consignees not located (no split): '+g.cons_unresolved.join(' · '));
+  $('#fr-gaps').textContent=gl.join(' — ');
+}
+function frTenders(){
+  const all=FR.tenders||[], rows=all.slice(0,FRSHOW);
+  $('#t-frt').innerHTML=rows.map(t=>{ const open=FROPEN.has(t.tn); const its=t.its||[];
+    const bids=its.flatMap(i=>i.bids||[]); const l1=bids.filter(b=>num(b.rk)===1&&b.bkg!=null), ks=bids.filter(b=>b.k&&b.bkg!=null);
+    const med=a=>{ if(!a.length) return null; const v=a.map(b=>num(b.bkg)).sort((x,y)=>x-y); return v[Math.floor(v.length/2)]; };
+    const kr=bids.filter(b=>b.k).map(b=>num(b.rk)).filter(x=>x).sort((a,b)=>a-b)[0];
+    const dests=[...new Set(its.map(i=>i.dest||i.cons))]; const dbs=[...new Set(its.map(i=>i.db))];
+    const main=`<tr class="tw-row" data-tn="${esc(t.tn)}"><td>${fd((t.dt||'').slice(0,10))}</td><td>${esc(t.rly||'—')}</td><td>${open?'▾':'▸'} ${esc(t.tn)}</td>
+      <td class="w">${esc([...new Set(its.map(i=>i.drg))].join(', '))}</td><td class="w">${esc(dests.slice(0,2).join(' | '))}${dests.length>2?' …':''} ${dbs.map(dbb).join(' ')}</td>
+      <td class="n">${fi(bids.length)}</td><td class="${kr===1?'good':(kr?'':'mut')}">${kr?'L'+kr:'did not bid'}</td><td class="n">${fr(med(l1))}</td><td class="n">${fr(med(ks))}</td></tr>`;
+    if(!open) return main;
+    const det=its.map(i=>`<tr><td colspan="8" style="padding-top:8px"><b>${esc(i.drg||'—')}</b> · ${esc(i.u||'')} · ${esc(i.cons||'')} → ${esc(i.dest||'not located')} ${dbb(i.db)}</td></tr>`+
+      (i.bids||[]).map(b=>{ const est=!b.q && b.fkg!=null, flag=b.q && num(b.fu)!==num(b.fr);
+        const fq = b.q ? fr(b.fr)+(flag?' <span class="badc">flag</span>':'') : (b.fu!=null?'<i>est. '+fr(b.fu)+'</i>':'blank');
+        return `<tr${b.k?' style="font-weight:600"':''}><td>${b.rk?'L'+esc(b.rk):'—'}</td><td class="w">${esc(b.f||'—')}</td><td class="n">${fi(b.km)}</td><td class="n">${fq}</td><td class="n">${fr(b.fkg)}</td><td class="n">${fr(b.lkg)}</td><td class="n"><b>${fr(b.bkg)}</b></td><td></td></tr>`; }).join('')).join('');
+    return main+`<tr class="tw-det"><td colspan="9"><table class="tw-items"><thead><tr><th>Rank</th><th>Firm</th><th class="n">km</th><th class="n">Freight ₹/unit</th><th class="n">Freight ₹/kg</th><th class="n">Landed ₹/kg</th><th class="n">Basic ₹/kg</th><th></th></tr></thead><tbody>${det}</tbody></table></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">No tenders.</td></tr>';
+  $('#fr-count').textContent=`Showing ${Math.min(FRSHOW,all.length)} of ${all.length} tenders`;
+  $('#fr-more').hidden = FRSHOW>=all.length;
+  document.querySelectorAll('#t-frt tr.tw-row').forEach(r=>r.onclick=()=>{ const tn=r.dataset.tn; FROPEN.has(tn)?FROPEN.delete(tn):FROPEN.add(tn); frTenders(); });
+}
+$('#fr-more').onclick=()=>{ FRSHOW+=40; frTenders(); };
 $('#kg-flag').onchange=()=>{ SHOW=30; recTable(); };
 $('#tw-more').onclick=()=>{ TWSHOW+=40; twTable(); };
-function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); }
+function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); if(TAB==='fr') loadFr(); }
 let TAB='dash';
 function showTab(t){ TAB=t; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   document.querySelectorAll('section[data-tab]').forEach(sec=>sec.hidden=sec.dataset.tab!==t);
-  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } }
+  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } if(t==='fr' && D) loadFr(); }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 document.querySelectorAll('a[data-go]').forEach(a=>a.onclick=e=>{ e.preventDefault(); showTab(a.dataset.go); window.scrollTo({top:0,behavior:'smooth'}); });
 
