@@ -174,7 +174,7 @@
   </div>
 
   <nav class="mm-tabs" id="tabs">
-    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button><button data-t="fr">Freight split</button><button data-t="sp">Possible share</button>
+    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button><button data-t="fr">Freight split</button><button data-t="sp">Possible share</button><button data-t="ms">Market share</button>
   </nav>
 
   <section data-tab="dash">
@@ -277,7 +277,23 @@
       <thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing(s)</th><th>Splitting rule</th><th class="n">Bids</th><th>KSK</th><th class="n">KSK model</th><th class="n">KSK max</th></tr></thead>
       <tbody id="t-spt"></tbody></table>
       <div class="row" style="margin-top:8px"><button class="a" id="sp-more">Show 40 more</button><span class="muted" id="sp-count"></span></div>
-      <p class="muted" style="margin-top:8px">Click a tender for every firm's model and maximum share. Status at closing from the IREPS vendor directory: <span class="sc stated">A</span> approved on the closing date; <span class="sc partly">D</span> developmental (or approved only after closing); <span class="sc check">?</span> not on today's list, treated as eligible for bulk; <span class="sc">—</span> item has no RDSO list (metal liners, clamps), all treated as bulk. Rule basis: <span class="sc stated">tender doc</span> splitting clause read from the tender document; <span class="sc">default</span> no document on file or the document is silent, treated as pre-decided split.</p>
+      <p class="muted" style="margin-top:8px">Click a tender for every firm's model and maximum share. Status at closing from the IREPS vendor directory: <span class="sc stated">A</span> approved on the closing date; <span class="sc partly">D</span> developmental (or approved only after closing); <span class="sc check">?</span> not on today's list, treated as eligible for bulk; <span class="sc check">delisted</span> removed or delisted on the closing date (no order); <span class="sc">—</span> item has no RDSO list (metal liners, clamps), all treated as bulk. Rule basis: <span class="sc stated">tender doc</span> splitting clause read from the tender document; <span class="sc">default</span> no document on file or the document is silent, treated as pre-decided split.</p>
+    </div>
+  </section>
+
+  <section data-tab="ms" hidden>
+    <h2>Tonnage tendered · by financial year <span class="muted" id="ms-sub"></span></h2>
+    <div class="card mm-tw"><table>
+      <thead><tr><th>Financial year</th><th class="n">Tenders</th><th class="n">Items</th><th class="n">Tonnes tendered</th><th class="n">Items without a weight</th><th class="n">KSK model share</th><th class="n">KSK L1 share</th></tr></thead>
+      <tbody id="t-msy"></tbody></table>
+      <p class="muted" style="margin-top:8px">Tenders in the tabulation archive (the tenders we downloaded or bid), by closing date, April–March. Tonnes = tendered quantity × item weight from this page; items with no weight on file are left out of the tonnes and counted on the right. The first and latest years are part-years. A re-tender counts again, so a tender floated twice is counted twice.</p>
+    </div>
+    <h2>Market share · by firm</h2>
+    <div class="card mm-tw">
+      <div class="row"><label><input type="radio" name="ms-b" value="m" checked> Model share (split rules, as on the Possible share tab)</label> <label><input type="radio" name="ms-b" value="l"> L1 share (whole tender tonnage to the L1 firm)</label></div>
+      <table><thead id="h-msf"></thead><tbody id="t-msf"></tbody></table>
+      <div class="row" style="margin-top:8px"><button class="a" id="ms-more">Show all firms</button></div>
+      <p class="muted" style="margin-top:8px">Share of each year's tendered tonnes. Model share is what each firm would most likely be ordered if every tender were split by its rules; it is not actual orders (LOAs, counter-offers and re-tenders are not in the data). L1 share gives the whole quantity to the lowest bidder, which overstates firms that often come L1 on small tenders.</p>
     </div>
   </section>
 
@@ -620,7 +636,7 @@ async function loadSp(){
   SP=r.data; SPKEY=key; SPSHOW=40; SPF=splRun(SP); spRender();
 }
 const spc = x => x==null ? '—' : (Math.round(x*1000)/10)+'%';
-const stb = s => s==='A'?'<span class="sc stated">A</span>':s==='D'?'<span class="sc partly">D</span>':s==='X'?'<span class="sc check">?</span>':'<span class="sc">—</span>';
+const stb = s => s==='A'?'<span class="sc stated">A</span>':s==='D'?'<span class="sc partly">D</span>':s==='X'?'<span class="sc check">?</span>':s==='R'?'<span class="sc check">delisted</span>':'<span class="sc">—</span>';
 function spRender(){
   $('#sp-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
   $('#t-spf').innerHTML=SPF.map(f=>`<tr${f.k?' style="font-weight:600"':''}><td class="w">${esc(f.f)}</td><td class="n">${fi(f.nb)}</td><td class="n">${fi(f.l1)}</td><td class="n">${fi(f.won)}</td><td class="n">${spc(f.avg)}</td><td class="n"><b>${fi(Math.round(f.t))}</b></td><td class="n">${fi(Math.round(f.tmax))}</td><td class="n">${fi(f.nA)} / ${fi(f.nD)} / ${fi(f.nX)}</td></tr>`).join('')
@@ -653,13 +669,48 @@ function spTenders(){
 }
 $('#sp-more').onclick=()=>{ SPSHOW+=40; spTenders(); };
 $('#sp-ksk').onchange=()=>{ SPSHOW=40; spTenders(); };
+let MSALL=false;
+const fyOf = d => { if(!d) return '—'; const x=new Date(d); const y=x.getMonth()>=3?x.getFullYear():x.getFullYear()-1; return 'FY'+String(y).slice(2)+'-'+String(y+1).slice(2); };
+async function loadMs(){
+  const key=PROD+'|'+(RLY||'');
+  if(!(SPKEY===key && SP)){
+    $('#t-msy').innerHTML='<tr><td colspan="7" class="muted">Loading…</td></tr>'; $('#t-msf').innerHTML='';
+    const r=await sb.rpc('tnd_split',{p_category:PROD,p_railway:RLY});
+    if(r.error){ $('#t-msy').innerHTML=`<tr><td colspan="7" class="muted">Could not load: ${esc(r.error.message)}</td></tr>`; return; }
+    SP=r.data; SPKEY=key; SPSHOW=40; SPF=splRun(SP);
+  }
+  msRender();
+}
+function msRender(){
+  $('#ms-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
+  const basis=document.querySelector('input[name="ms-b"]:checked').value;
+  const Y={}, F={};
+  for(const t of SP.tenders||[]){ const y=fyOf(t.dt); const o=Y[y]||(Y[y]={n:0,i:0,t:0,nokg:0,km:0,kl:0});
+    o.n++;
+    for(const g of t.its){ o.i++; if(!g.kg){ o.nokg++; continue; } const ton=(g.a.npq||0)*g.kg/1000; o.t+=ton;
+      const l1=g.a.bids.find(b=>num(b.rk)===1);
+      for(const b of g.a.bids){ const m=b.pct*ton, l=(b===l1)?ton:0; if(!m && !l) continue;
+        const f=F[b.f]||(F[b.f]={f:b.f,k:!!b.k,y:{},m:0,l:0}); const fy=f.y[y]||(f.y[y]={m:0,l:0});
+        fy.m+=m; fy.l+=l; f.m+=m; f.l+=l; if(b.k){ o.km+=m; o.kl+=l; } } } }
+  const ys=Object.keys(Y).sort(); const tot=ys.reduce((a,y)=>a+Y[y].t,0);
+  $('#t-msy').innerHTML=ys.map(y=>{ const o=Y[y]; return `<tr><td>${y}</td><td class="n">${fi(o.n)}</td><td class="n">${fi(o.i)}</td><td class="n"><b>${fi(Math.round(o.t))}</b></td><td class="n">${o.nokg?fi(o.nokg):'—'}</td><td class="n">${o.t?spc(o.km/o.t):'—'}</td><td class="n">${o.t?spc(o.kl/o.t):'—'}</td></tr>`; }).join('')
+    + `<tr><td><b>All years</b></td><td class="n"><b>${fi(ys.reduce((a,y)=>a+Y[y].n,0))}</b></td><td class="n"><b>${fi(ys.reduce((a,y)=>a+Y[y].i,0))}</b></td><td class="n"><b>${fi(Math.round(tot))}</b></td><td class="n">${fi(ys.reduce((a,y)=>a+Y[y].nokg,0))}</td><td class="n"><b>${tot?spc(ys.reduce((a,y)=>a+Y[y].km,0)/tot):'—'}</b></td><td class="n"><b>${tot?spc(ys.reduce((a,y)=>a+Y[y].kl,0)/tot):'—'}</b></td></tr>`;
+  const key=basis==='m'?'m':'l';
+  const fl=Object.values(F).sort((a,b)=>b[key]-a[key]); const rows=MSALL?fl:fl.filter((f,i)=>i<25||f.k);
+  $('#h-msf').innerHTML=`<tr><th>Firm</th>${ys.map(y=>`<th class="n">${y}</th>`).join('')}<th class="n">All years</th><th class="n">Tonnes</th></tr>`;
+  $('#t-msf').innerHTML=rows.map(f=>`<tr${f.k?' style="font-weight:600"':''}><td class="w">${esc(f.f)}</td>${ys.map(y=>{ const v=(f.y[y]||{})[key]||0; return `<td class="n">${v&&Y[y].t?spc(v/Y[y].t):'—'}</td>`; }).join('')}<td class="n"><b>${tot?spc(f[key]/tot):'—'}</b></td><td class="n">${fi(Math.round(f[key]))}</td></tr>`).join('')
+    || `<tr><td colspan="${ys.length+3}" class="muted">No tonnage on file for this product.</td></tr>`;
+  $('#ms-more').textContent = MSALL ? 'Show top 25' : `Show all ${fl.length} firms`; $('#ms-more').hidden = fl.length<=25;
+}
+document.querySelectorAll('input[name="ms-b"]').forEach(r=>r.onchange=()=>msRender());
+$('#ms-more').onclick=()=>{ MSALL=!MSALL; msRender(); };
 $('#kg-flag').onchange=()=>{ SHOW=30; recTable(); };
 $('#tw-more').onclick=()=>{ TWSHOW+=40; twTable(); };
-function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); if(TAB==='fr') loadFr(); if(TAB==='sp') loadSp(); }
+function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); if(TAB==='fr') loadFr(); if(TAB==='sp') loadSp(); if(TAB==='ms') loadMs(); }
 let TAB='dash';
 function showTab(t){ TAB=t; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   document.querySelectorAll('section[data-tab]').forEach(sec=>sec.hidden=sec.dataset.tab!==t);
-  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } if(t==='fr' && D) loadFr(); if(t==='sp' && D) loadSp(); }
+  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } if(t==='fr' && D) loadFr(); if(t==='sp' && D) loadSp(); if(t==='ms' && D) loadMs(); }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 document.querySelectorAll('a[data-go]').forEach(a=>a.onclick=e=>{ e.preventDefault(); showTab(a.dataset.go); window.scrollTo({top:0,behavior:'smooth'}); });
 
