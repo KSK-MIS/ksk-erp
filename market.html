@@ -268,7 +268,7 @@
     <div class="card mm-tw"><table>
       <thead><tr><th>Firm</th><th class="n">Bids</th><th class="n">L1</th><th class="n">Bids with a share</th><th class="n">Avg share</th><th class="n">Model tonnes</th><th class="n">Max tonnes</th><th class="n">Approved / dev. / not listed (bids)</th></tr></thead>
       <tbody id="t-spf"></tbody></table>
-      <p class="muted" style="margin-top:8px"><b>Model</b> = the quantity each firm would most likely be ordered if the tender is split by its rules. <b>Max</b> = the most the rules allow that firm on that tender (L1 bulk firm: everything it offered; other approved firms: L2's share against L1 at that price gap; developmental firms: 20% if cheaper than an approved firm). Tonnes use the item weights on this page; bids without a weight count in shares but not tonnes.</p>
+      <p class="muted" style="margin-top:8px"><b>Model</b> = the quantity each firm would most likely be ordered if the tender is split by its rules. <b>Max</b> = the most the rules allow that firm on that tender (L1 bulk firm: everything it offered; other approved firms: L2's share against L1 at that price gap; developmental firms: 20% if cheaper than an approved firm). Tonnes use the item weights on this page; bids without a weight count in shares but not tonnes. Re-tendered rounds are left out of these totals (only the latest round counts).</p>
     </div>
     <h2>Possible share · tender-wise</h2>
     <div class="card mm-tw">
@@ -286,7 +286,7 @@
     <div class="card mm-tw"><table>
       <thead><tr><th>Financial year</th><th class="n">Tenders</th><th class="n">Items</th><th class="n">Tonnes tendered</th><th class="n">Items without a weight</th><th class="n">KSK model share</th><th class="n">KSK L1 share</th></tr></thead>
       <tbody id="t-msy"></tbody></table>
-      <p class="muted" style="margin-top:8px">Tenders in the tabulation archive (the tenders we downloaded or bid), by closing date, April–March. Tonnes = tendered quantity × item weight from this page; items with no weight on file are left out of the tonnes and counted on the right. The first and latest years are part-years. A re-tender counts again, so a tender floated twice is counted twice.</p>
+      <p class="muted" style="margin-top:8px">Tenders in the tabulation archive (the tenders we downloaded or bid), by closing date, April–March. Tonnes = tendered quantity × item weight from this page; items with no weight on file are left out of the tonnes and counted on the right. The first and latest years are part-years. Re-tenders are counted once: where a tender was floated again (same number with A, B or RT added), only the latest round is counted, since the earlier one was discharged.</p>
     </div>
     <h2>Market share · by firm</h2>
     <div class="card mm-tw">
@@ -617,6 +617,7 @@ function splRun(data){ // returns tenders with allocations + firm summary
   const firms = {};
   for (const t of data.tenders) for (const g of t.its){
     g.a = splAlloc(g, t);
+    if (t.sup) continue; // re-tendered: count only the latest round
     for (const b of g.a.bids){
       const f = firms[b.f] || (firms[b.f] = {f:b.f, k:!!b.k, nb:0, l1:0, won:0, t:0, tmax:0, tA:0, nA:0, nD:0, nX:0, pctSum:0});
       f.nb++; if (b.rk===1) f.l1++; if (b.pct>0) f.won++; f.pctSum += b.pct;
@@ -651,7 +652,7 @@ function spTenders(){
     its.forEach(i=>{ const w=(i.a.npq||0)*(i.kg||1); tot+=w; i.a.bids.forEach(b=>{ if(b.k){ km+=b.pct*w; kx+=b.max*w; const r=num(b.rk); if(r&&(!kr||r<kr)) kr=r; } }); });
     const rule=(t.rule==='no split'?'no split':'pre-decided')+(t.mf>2?' · '+t.mf+' firms':'');
     const sb=t.sb==='tender doc'?'<span class="sc stated">tender doc</span>':'<span class="sc">default</span>';
-    const main=`<tr class="tw-row" data-tn="${esc(t.tn)}"><td>${fd((t.dt||'').slice(0,10))}</td><td>${esc(t.rly||'—')}</td><td>${open?'▾':'▸'} ${esc(t.tn)}</td>
+    const main=`<tr class="tw-row" data-tn="${esc(t.tn)}"><td>${fd((t.dt||'').slice(0,10))}</td><td>${esc(t.rly||'—')}</td><td>${open?'▾':'▸'} ${esc(t.tn)}${t.sup?' <span class="sc partly">re-tendered as '+esc(t.sup)+'</span>':''}</td>
       <td class="w">${esc([...new Set(its.map(i=>i.drg))].join(', '))}</td><td title="${esc(t.sc||t.sn||'')}">${rule} ${sb}</td>
       <td class="n">${fi(its.reduce((a,i)=>a+i.bids.length,0))}</td><td class="${kr===1?'good':(kr?'':'mut')}">${kr?'L'+kr:'did not bid'}</td>
       <td class="n"><b>${tot?spc(km/tot):'—'}</b></td><td class="n">${tot?spc(kx/tot):'—'}</td></tr>`;
@@ -685,7 +686,7 @@ function msRender(){
   $('#ms-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
   const basis=document.querySelector('input[name="ms-b"]:checked').value;
   const Y={}, F={};
-  for(const t of SP.tenders||[]){ const y=fyOf(t.dt); const o=Y[y]||(Y[y]={n:0,i:0,t:0,nokg:0,km:0,kl:0});
+  for(const t of SP.tenders||[]){ if(t.sup) continue; const y=fyOf(t.dt); const o=Y[y]||(Y[y]={n:0,i:0,t:0,nokg:0,km:0,kl:0});
     o.n++;
     for(const g of t.its){ o.i++; if(!g.kg){ o.nokg++; continue; } const ton=(g.a.npq||0)*g.kg/1000; o.t+=ton;
       const l1=g.a.bids.find(b=>num(b.rk)===1);
