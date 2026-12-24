@@ -174,7 +174,7 @@
   </div>
 
   <nav class="mm-tabs" id="tabs">
-    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button><button data-t="fr">Freight split</button>
+    <button data-t="dash" class="on">Dashboard</button><button data-t="tw">Tender-wise details</button><button data-t="ov">Overall picture</button><button data-t="comp">Competitor analysis</button><button data-t="lt">Latest tenders</button><button data-t="fr">Freight split</button><button data-t="sp">Possible share</button>
   </nav>
 
   <section data-tab="dash">
@@ -263,11 +263,30 @@
     </div>
   </section>
 
+  <section data-tab="sp" hidden>
+    <h2>Possible share · by firm <span class="muted" id="sp-sub"></span></h2>
+    <div class="card mm-tw"><table>
+      <thead><tr><th>Firm</th><th class="n">Bids</th><th class="n">L1</th><th class="n">Bids with a share</th><th class="n">Avg share</th><th class="n">Model tonnes</th><th class="n">Max tonnes</th><th class="n">Approved / dev. / not listed (bids)</th></tr></thead>
+      <tbody id="t-spf"></tbody></table>
+      <p class="muted" style="margin-top:8px"><b>Model</b> = the quantity each firm would most likely be ordered if the tender is split by its rules. <b>Max</b> = the most the rules allow that firm on that tender (L1 bulk firm: everything it offered; other approved firms: L2's share against L1 at that price gap; developmental firms: 20% if cheaper than an approved firm). Tonnes use the item weights on this page; bids without a weight count in shares but not tonnes.</p>
+    </div>
+    <h2>Possible share · tender-wise</h2>
+    <div class="card mm-tw">
+      <div class="row"><label><input type="checkbox" id="sp-ksk" checked> Only tenders KSK bid</label></div>
+      <table>
+      <thead><tr><th>Closed</th><th>Railway</th><th>Tender</th><th>Drawing(s)</th><th>Splitting rule</th><th class="n">Bids</th><th>KSK</th><th class="n">KSK model</th><th class="n">KSK max</th></tr></thead>
+      <tbody id="t-spt"></tbody></table>
+      <div class="row" style="margin-top:8px"><button class="a" id="sp-more">Show 40 more</button><span class="muted" id="sp-count"></span></div>
+      <p class="muted" style="margin-top:8px">Click a tender for every firm's model and maximum share. Status at closing from the IREPS vendor directory: <span class="sc stated">A</span> approved on the closing date; <span class="sc partly">D</span> developmental (or approved only after closing); <span class="sc check">?</span> not on today's list, treated as eligible for bulk; <span class="sc">—</span> item has no RDSO list (metal liners, clamps), all treated as bulk. Rule basis: <span class="sc stated">tender doc</span> splitting clause read from the tender document; <span class="sc">default</span> no document on file or the document is silent, treated as pre-decided split.</p>
+    </div>
+  </section>
+
   <details class="mm-notes card"><summary>How these numbers are worked out</summary><ul>
     <li>Source: 616 IREPS tabulation PDFs from the Drive tender archive (2022 to mid-2026, duplicates removed) and 59 emailed CS (June to December 2026). Every bid's final rate was recomputed from basic, discount, packing, freight, forwarding and GST and checked against the IREPS figure; 12 tenders that did not fully reconcile are flagged for review.</li>
     <li>Opening-round tabulation (CS) only. Reverse auctions, negotiations and counter-offers are not included, so an L2 later counter-offered the L1 rate shows as a loss.</li>
     <li>Weights come from the cost sheets (fish plate, switch, ISEJ and GIRJ master sheets); fittings prices from the Fittings tab of the fish-plate cost sheet (incl. freight). Each tender's own set contents and exclusions are read from its item description. Any item's weight can be corrected from the Tender-wise tab.</li>
     <li>Freight split: works locations from the city on each firm's IREPS tabulation (Eastern Track Udyog at Salanpur; Nityanand at Bhiwadi, per Director); consignee depots from the tabulation, or the tender document's consignee list for "anywhere in the zone" tenders (NWR, ER, SWR, WCR); for WR, CR, SCR, SCoR and NCR the division headquarters you confirmed. Blank freight is estimated at ₹3/t-km and taken out of the basic rate.</li>
+    <li>Possible share: pre-decided split per each zone's booklet (Railway Board letter 99/RS(G)/779/2 pt. of 11/02/2016): L1:L2 = 60:40 up to 3% price gap, 65:35 up to 5%, above 5% at least 65% to L1 (modelled 65:35, "TC decides"); SCoR scales L1's share from 65% at 5% to 100% at 15% and does not split beyond. Three-firm splits (SWR 60262029A) extrapolate the same table pairwise. Developmental firms share at most 20% of NPQ, and only if cheaper than an approved firm in the split (ER and SCoR: 20% of the balance after L1); where an item has three or fewer approved vendors today, developmental firms are treated as bulk. No firm gets more than it offered; any excess goes to the next approved firm. Vendor status at closing is read from the "since" date on today's directory, so firms removed or downgraded since cannot be seen. Ranking is the tabulation's opening-round rank; counter-offers are not modelled.</li>
     <li>Only the Director can open this page; the database refuses the data to everyone else.</li>
   </ul></details>
 </main>
@@ -524,13 +543,123 @@ function frTenders(){
   document.querySelectorAll('#t-frt tr.tw-row').forEach(r=>r.onclick=()=>{ const tn=r.dataset.tn; FROPEN.has(tn)?FROPEN.delete(tn):FROPEN.add(tn); frTenders(); });
 }
 $('#fr-more').onclick=()=>{ FRSHOW+=40; frTenders(); };
+// Quantity split model (Railway Board pre-decided split, 11/02/2016 letter as adopted in zone booklets)
+function splRatio(d, scor){ // L1 share between L1 and L2 for price differential d (fraction)
+  if (d <= 0.03) return {s:0.60, tc:false};
+  if (d <= 0.05) return {s:0.65, tc:false};
+  if (scor){ if (d <= 0.15) return {s:0.65 + (d-0.05)/0.10*0.35, tc:true}; return {s:1, tc:true}; }
+  return {s:0.65, tc:true};
+}
+function splAlloc(g, t){
+  const rly = (t.rly||'').toUpperCase();
+  const scor = /SOUTH COAST/.test(rly), devRem = scor || rly==='EASTERN RLY';
+  const bids = g.bids.map((b,i)=>Object.assign({}, b, {i, pct:0, max:0, role:'', why:''}))
+    .sort((a,b)=>((a.rk??1e9)-(b.rk??1e9)) || ((a.r??1e12)-(b.r??1e12)));
+  const npq = +g.npq || Math.max(0, ...bids.map(b=>+b.q||0)) || 0;
+  const le3 = !!g.rid && (g.nap||0) <= 3;
+  const isBulk = b => b.s==='A' || b.s==='X' || b.s==='N' || (b.s==='D' && le3);
+  const capOf = b => (npq && +b.q>0) ? Math.min(1, +b.q/npq) : 1;
+  const diff = (a,b) => (a.r>0 && b.r>0) ? (b.r - a.r)/a.r : 0;
+  const bulk = bids.filter(isBulk);
+  const out = {bids, npq, le3, tc:false, note:[]};
+  if (!bulk.length){ out.note.push('no bidder eligible for bulk order'); return out; }
+  const nF = t.rule==='no split' ? 1 : Math.max(2, t.mf||2);
+  // pre-decided shares among first nF bulk firms (extrapolated pairwise for 3+)
+  const recv = [bulk[0]]; bulk[0].pct = 1;
+  if (nF >= 2 && bulk[1]){
+    const r1 = splRatio(diff(bulk[0], bulk[1]), scor); out.tc = out.tc || r1.tc;
+    bulk[0].pct = r1.s; bulk[1].pct = 1 - r1.s; if (bulk[1].pct > 0) recv.push(bulk[1]);
+    if (nF >= 3 && bulk[2] && bulk[1].pct > 0){
+      const r2 = splRatio(diff(bulk[1], bulk[2]), scor); out.tc = out.tc || r2.tc;
+      const rem = bulk[1].pct; bulk[1].pct = rem*r2.s; bulk[2].pct = rem*(1-r2.s); if (bulk[2].pct>0) recv.push(bulk[2]);
+    }
+  }
+  const s1 = bulk[0].pct;
+  // developmental order: D firms cheaper than the last bulk firm receiving quantity
+  const lastRecv = recv[recv.length-1];
+  const devs = le3 ? [] : bids.filter(b => b.s==='D' && ((b.rk??1e9) < (lastRecv.rk??1e9)));
+  let pool = 0.20;
+  if (devRem && devs.length && devs.every(b => (b.rk??0) > (bulk[0].rk??0))) pool = 0.20 * (1 - s1);
+  let devTot = 0;
+  for (const b of devs){ const give = Math.min(pool - devTot, capOf(b)); if (give <= 0) break; b.pct = give; b.role='dev'; devTot += give; }
+  // take developmental quantity from the costlier bulk receivers first
+  let take = devTot;
+  for (let j = recv.length-1; j >= 0 && take > 1e-9; j--){ const x = Math.min(recv[j].pct, take); recv[j].pct -= x; take -= x; }
+  // offered-quantity caps: spill excess to the next bulk firms in rank order
+  let spill = 0;
+  for (const b of bulk){ if (b.pct > 0){ const c = capOf(b); if (b.pct > c){ spill += b.pct - c; b.pct = c; b.why='capped at offered qty'; } } }
+  for (const b of bulk){ if (spill <= 1e-9) break; const room = capOf(b) - b.pct; if (room > 1e-9){ const x = Math.min(room, spill); b.pct += x; spill -= x; if (!b.why) b.why='gets spill-over from offer caps'; } }
+  if (spill > 1e-6) out.note.push('offers do not cover full NPQ');
+  bulk.forEach((b,j)=>{ if (b.pct>0 && !b.role) b.role = j===0 ? 'L1 bulk' : 'bulk'; });
+  // maximum plausible share
+  const lastBulkRk = bulk[bulk.length-1].rk ?? 1e9;
+  bulk.forEach((b,j)=>{ b.max = j===0 ? capOf(b) : Math.min(capOf(b), 1 - splRatio(diff(bulk[0], b), scor).s); });
+  bids.forEach(b=>{ if (b.s==='D' && !le3) b.max = (b.rk??1e9) < lastBulkRk ? Math.min(0.20, capOf(b)) : 0; });
+  return out;
+}
+function splRun(data){ // returns tenders with allocations + firm summary
+  const firms = {};
+  for (const t of data.tenders) for (const g of t.its){
+    g.a = splAlloc(g, t);
+    for (const b of g.a.bids){
+      const f = firms[b.f] || (firms[b.f] = {f:b.f, k:!!b.k, nb:0, l1:0, won:0, t:0, tmax:0, tA:0, nA:0, nD:0, nX:0, pctSum:0});
+      f.nb++; if (b.rk===1) f.l1++; if (b.pct>0) f.won++; f.pctSum += b.pct;
+      const ton = (g.a.npq||0) * (g.kg||0) / 1000;
+      f.t += b.pct*ton; f.tmax += b.max*ton; f.tA += ton;
+      if (b.s==='A') f.nA++; else if (b.s==='D') f.nD++; else if (b.s==='X') f.nX++;
+    }
+  }
+  return Object.values(firms).map(f=>Object.assign(f,{avg: f.pctSum/f.nb})).sort((a,b)=>b.t-a.t);
+}
+let SP=null, SPKEY=null, SPF=null, SPSHOW=40, SPOPEN=new Set();
+async function loadSp(){
+  const key=PROD+'|'+(RLY||''); if(SPKEY===key && SP){ spRender(); return; }
+  $('#t-spf').innerHTML='<tr><td colspan="8" class="muted">Loading…</td></tr>'; $('#t-spt').innerHTML='';
+  const r=await sb.rpc('tnd_split',{p_category:PROD,p_railway:RLY});
+  if(r.error){ $('#t-spf').innerHTML=`<tr><td colspan="8" class="muted">Could not load: ${esc(r.error.message)}</td></tr>`; return; }
+  SP=r.data; SPKEY=key; SPSHOW=40; SPF=splRun(SP); spRender();
+}
+const spc = x => x==null ? '—' : (Math.round(x*1000)/10)+'%';
+const stb = s => s==='A'?'<span class="sc stated">A</span>':s==='D'?'<span class="sc partly">D</span>':s==='X'?'<span class="sc check">?</span>':'<span class="sc">—</span>';
+function spRender(){
+  $('#sp-sub').textContent='· '+(LABEL[PROD]||PROD)+(RLY?' · '+RLY:'');
+  $('#t-spf').innerHTML=SPF.map(f=>`<tr${f.k?' style="font-weight:600"':''}><td class="w">${esc(f.f)}</td><td class="n">${fi(f.nb)}</td><td class="n">${fi(f.l1)}</td><td class="n">${fi(f.won)}</td><td class="n">${spc(f.avg)}</td><td class="n"><b>${fi(Math.round(f.t))}</b></td><td class="n">${fi(Math.round(f.tmax))}</td><td class="n">${fi(f.nA)} / ${fi(f.nD)} / ${fi(f.nX)}</td></tr>`).join('')
+    || '<tr><td colspan="8" class="muted">No bids.</td></tr>';
+  spTenders();
+}
+function spTenders(){
+  const only=$('#sp-ksk').checked;
+  const all=(SP.tenders||[]).filter(t=>!only || t.its.some(i=>i.bids.some(b=>b.k))), rows=all.slice(0,SPSHOW);
+  $('#t-spt').innerHTML=rows.map(t=>{ const open=SPOPEN.has(t.tn), its=t.its||[];
+    let km=0, kx=0, tot=0, kr=null;
+    its.forEach(i=>{ const w=(i.a.npq||0)*(i.kg||1); tot+=w; i.a.bids.forEach(b=>{ if(b.k){ km+=b.pct*w; kx+=b.max*w; const r=num(b.rk); if(r&&(!kr||r<kr)) kr=r; } }); });
+    const rule=(t.rule==='no split'?'no split':'pre-decided')+(t.mf>2?' · '+t.mf+' firms':'');
+    const sb=t.sb==='tender doc'?'<span class="sc stated">tender doc</span>':'<span class="sc">default</span>';
+    const main=`<tr class="tw-row" data-tn="${esc(t.tn)}"><td>${fd((t.dt||'').slice(0,10))}</td><td>${esc(t.rly||'—')}</td><td>${open?'▾':'▸'} ${esc(t.tn)}</td>
+      <td class="w">${esc([...new Set(its.map(i=>i.drg))].join(', '))}</td><td title="${esc(t.sc||t.sn||'')}">${rule} ${sb}</td>
+      <td class="n">${fi(its.reduce((a,i)=>a+i.bids.length,0))}</td><td class="${kr===1?'good':(kr?'':'mut')}">${kr?'L'+kr:'did not bid'}</td>
+      <td class="n"><b>${tot?spc(km/tot):'—'}</b></td><td class="n">${tot?spc(kx/tot):'—'}</td></tr>`;
+    if(!open) return main;
+    const head=(t.sc?`<tr><td colspan="8" class="muted" style="padding-top:6px">Clause: ${esc(t.sc)}</td></tr>`:'')+(t.sn?`<tr><td colspan="8" class="muted">${esc(t.sn)}</td></tr>`:'');
+    const det=head+its.map(i=>{ const a=i.a, L1=a.bids.find(b=>b.r>0);
+      const tags=[a.le3?'≤3 approved vendors today: developmental treated as bulk':'', a.tc?'price gap over 5%: L2 share is the committee\'s call (65:35 modelled)':'', ...a.note].filter(Boolean);
+      return `<tr><td colspan="8" style="padding-top:8px"><b>${esc(i.drg||'—')}</b> · NPQ ${fi(a.npq)} ${esc(i.u||'')}${i.cons?' · '+esc(i.cons):''}${tags.length?' · <span class="muted">'+esc(tags.join(' · '))+'</span>':''}</td></tr>`+
+      a.bids.map(b=>`<tr${b.k?' style="font-weight:600"':''}><td>${b.rk?'L'+esc(b.rk):'—'}</td><td class="w">${esc(b.f||'—')}</td><td title="${esc(b.sn||'')}">${stb(b.s)}</td><td class="n">${fr(b.r)}</td><td class="n">${L1&&b.r>0?spc((b.r-L1.r)/L1.r):'—'}</td><td class="n">${fi(b.q)}</td><td class="n"><b>${b.pct>0?spc(b.pct):'—'}</b></td><td class="n">${b.max>0?spc(b.max):'—'}</td></tr>`).join(''); }).join('');
+    return main+`<tr class="tw-det"><td colspan="9"><table class="tw-items"><thead><tr><th>Rank</th><th>Firm</th><th>Status</th><th class="n">Rate ₹/unit</th><th class="n">Above L1</th><th class="n">Offered</th><th class="n">Model</th><th class="n">Max</th></tr></thead><tbody>${det}</tbody></table></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">No tenders.</td></tr>';
+  $('#sp-count').textContent=`Showing ${Math.min(SPSHOW,all.length)} of ${all.length} tenders`;
+  $('#sp-more').hidden = SPSHOW>=all.length;
+  document.querySelectorAll('#t-spt tr.tw-row').forEach(r=>r.onclick=()=>{ const tn=r.dataset.tn; SPOPEN.has(tn)?SPOPEN.delete(tn):SPOPEN.add(tn); spTenders(); });
+}
+$('#sp-more').onclick=()=>{ SPSHOW+=40; spTenders(); };
+$('#sp-ksk').onchange=()=>{ SPSHOW=40; spTenders(); };
 $('#kg-flag').onchange=()=>{ SHOW=30; recTable(); };
 $('#tw-more').onclick=()=>{ TWSHOW+=40; twTable(); };
-function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); if(TAB==='fr') loadFr(); }
+function product(){ document.body.classList.toggle('fp', PROD==='FISH_PLATE'); kpi(); chartWin(); chartGap(); chartRate(); compTable(); recTable(); loadKg(); if(TAB==='fr') loadFr(); if(TAB==='sp') loadSp(); }
 let TAB='dash';
 function showTab(t){ TAB=t; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   document.querySelectorAll('section[data-tab]').forEach(sec=>sec.hidden=sec.dataset.tab!==t);
-  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } if(t==='fr' && D) loadFr(); }
+  if(t==='dash' && D){ chartWin(); chartGap(); chartRate(); } if(t==='fr' && D) loadFr(); if(t==='sp' && D) loadSp(); }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 document.querySelectorAll('a[data-go]').forEach(a=>a.onclick=e=>{ e.preventDefault(); showTab(a.dataset.go); window.scrollTo({top:0,behavior:'smooth'}); });
 
